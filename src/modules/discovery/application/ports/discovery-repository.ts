@@ -1,0 +1,72 @@
+import type { AdAccountConnection } from '../../domain/ad-account-connection.js';
+import type { CampaignMetrics } from '../../domain/campaign-metrics.js';
+import type { Lead, LeadSource } from '../../domain/lead.js';
+
+/**
+ * Durable integration event written to `shared.outbox_events` in the same
+ * transaction as the business change it describes.
+ */
+export interface OutboxEventRecord {
+  readonly eventType: string;
+  readonly payload: Readonly<Record<string, unknown>>;
+  readonly occurredAt: Date;
+}
+
+export interface LeadIngestionRecord {
+  readonly lead: Lead;
+  readonly outbox: OutboxEventRecord;
+}
+
+export type LeadIngestionOutcome =
+  { readonly status: 'ingested'; readonly lead: Lead } | { readonly status: 'duplicate' };
+
+/**
+ * Persistence port owned by the discovery application layer. The Postgres
+ * adapter implements it against `discovery.*` plus the shared outbox table.
+ */
+export interface DiscoveryRepository {
+  saveAdAccount(connection: AdAccountConnection): Promise<AdAccountConnection>;
+
+  /** Most recently connected account for a tenant, used when no id is supplied. */
+  findAdAccountByTenantId(tenantId: string): Promise<AdAccountConnection | undefined>;
+
+  findAdAccountById(tenantId: string, id: string): Promise<AdAccountConnection | undefined>;
+
+  findAdAccountByExternalId(
+    tenantId: string,
+    externalAccountId: string,
+  ): Promise<AdAccountConnection | undefined>;
+
+  /**
+   * Tenant lookup used by the lead webhook. This is deliberately not
+   * tenant-scoped because the webhook carries a Page id, not a tenant id.
+   */
+  findAdAccountByPageId(pageId: string): Promise<AdAccountConnection | undefined>;
+
+  listAdAccounts(tenantId: string): Promise<readonly AdAccountConnection[]>;
+
+  /** Upserts each campaign and returns the persisted projection. */
+  saveCampaignMetrics(metrics: readonly CampaignMetrics[]): Promise<readonly CampaignMetrics[]>;
+
+  findCampaignByExternalId(
+    tenantId: string,
+    externalCampaignId: string,
+  ): Promise<CampaignMetrics | undefined>;
+
+  listCampaignMetrics(tenantId: string, limit: number): Promise<readonly CampaignMetrics[]>;
+
+  findLeadByExternalId(
+    tenantId: string,
+    source: LeadSource,
+    externalLeadId: string,
+  ): Promise<Lead | undefined>;
+
+  /**
+   * Inserts the lead and its outbox event atomically. A duplicate
+   * `(tenant_id, source, external_lead_id)` returns `duplicate` and writes no
+   * outbox event, which is what makes webhook redelivery safe.
+   */
+  saveLeadWithOutbox(record: LeadIngestionRecord): Promise<LeadIngestionOutcome>;
+
+  listLeads(tenantId: string, limit: number): Promise<readonly Lead[]>;
+}

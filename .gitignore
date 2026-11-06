@@ -1,0 +1,103 @@
+# ==========================================================================
+# LoftBuild.os — API (loft-acquisition-engine)
+# Modular monolith: tenant, billing, discovery, outreach, ai-engine.
+# ==========================================================================
+
+# --- Dependencies ---------------------------------------------------------
+node_modules/
+.pnpm-store/
+.pnpm/
+.yarn/
+.pnp.*
+
+# --- Build output ---------------------------------------------------------
+dist/
+build/
+out/
+*.tsbuildinfo
+*.js.map
+*.d.ts.map
+.swc/
+.turbo/
+.nx/
+
+# --- Caches ---------------------------------------------------------------
+.cache/
+.vite/
+.vitest/
+.vitest-cache/
+.npm/
+.eslintcache
+
+# --- Testing --------------------------------------------------------------
+coverage/
+.nyc_output/
+test-results/
+playwright-report/
+blob-report/
+.lighthouseci/
+*.lcov
+
+# --- Browser profiles -----------------------------------------------------
+.chrome-*/
+.chromium/
+.playwright/
+puppeteer/
+
+# --- Environment and secrets ---------------------------------------------
+.env
+.env.*
+!.env.example
+!.env.test
+!.env.test.example
+secrets/
+*.pem
+*.key
+.p12
+.pfx
+.jks
+
+# --- Logs -----------------------------------------------------------------
+logs/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+*.pid
+
+# --- Operating systems ----------------------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Local infrastructure and data ---------------------------------------
+pgdata/
+postgres-data/
+.docker/
+docker-compose.override.yml
+*.sqlite
+*.sqlite3
+*.db
+*.dump
+*.sql.gz
+tmp/
+temp/
+
+# --- Generated dumps ------------------------------------------------------
+folder-structure.txt
+
+# --- Editors --------------------------------------------------------------
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+*.iml
+*.swp
+*~
+
+# --- Sync / conflict artifacts -------------------------------------------
+*.icloud
+*conflicted copy*
+*.orig
+*.rej
