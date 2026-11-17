@@ -209,6 +209,13 @@ export interface DashboardTotals {
   readonly pipelineValueCents: number;
   readonly wonValueCents: number;
   readonly totalSpendCents: number;
+  /**
+   * Provider spend is a lifetime snapshot from the ad cache, not a dated series,
+   * so `costPerLeadCents` and `costPerAcquisitionCents` are lifetime figures.
+   * Period metrics (leads, wins, revenue) are windowed. This field exists so the
+   * UI cannot present the two as if they shared a period.
+   */
+  readonly spendBasis: 'lifetime';
   /** Percentage 0-100, rounded to one decimal place. */
   readonly conversionRate: number;
   readonly averageDealValueCents: number;
@@ -994,15 +1001,29 @@ export class DefaultCrmService implements CrmService {
     const wonValueCents = wonDealsInWindow.reduce((total, deal) => total + deal.valueCents, 0);
     const acceptedQuotations = quotations.filter((quotation) => quotation.status === 'accepted');
 
+    const windowLeadIds = new Set(windowPipelines.map((pipeline) => pipeline.leadId));
+    const wonDealsFromWindowLeads = deals.filter(
+      (deal) => deal.status === 'won' && windowLeadIds.has(deal.leadId),
+    );
+    const allWonDeals = deals.filter((deal) => deal.status === 'won');
+    const completedAppointments = appointments.filter(
+      (appointment) => appointment.status === 'completed',
+    ).length;
+    const scheduledAppointments = appointments.filter(
+      (appointment) => appointment.status === 'scheduled',
+    ).length;
+
     const totals: DashboardTotals = {
       leads: windowPipelines.length,
       qualifiedLeads: windowPipelines.filter((pipeline) =>
         QUALIFIED_STAGES.includes(pipeline.stage),
       ).length,
-      appointments: appointments.length,
-      appointmentsCompleted: appointments.filter(
-        (appointment) => appointment.status === 'completed',
-      ).length,
+      // Cancelled and no-show appointments are not demand. They stay visible in
+      // the breakdown below but must not inflate the headline count, and future
+      // bookings are excluded from `appointmentsCompleted`.
+      appointments:
+        completedAppointments + scheduledAppointments,
+      appointmentsCompleted: completedAppointments,
       quotations: quotations.length,
       quotationsAccepted: acceptedQuotations.length,
       openDeals: openDeals.length,
@@ -1011,22 +1032,28 @@ export class DefaultCrmService implements CrmService {
       pipelineValueCents: openDeals.reduce((total, deal) => total + deal.valueCents, 0),
       wonValueCents,
       totalSpendCents,
-      conversionRate: percentage(wonDealsInWindow.length, windowPipelines.length),
+      spendBasis: 'lifetime',
+      // Cohort-consistent: deals won among the leads captured in this window,
+      // over those same leads. Counting every deal won in the window against
+      // only the leads captured in it could exceed 100%.
+      conversionRate: percentage(wonDealsFromWindowLeads.length, windowPipelines.length),
       averageDealValueCents:
         wonDealsInWindow.length === 0 ? 0 : Math.round(wonValueCents / wonDealsInWindow.length),
-      costPerLeadCents: perUnit(totalSpendCents, windowPipelines.length),
-      costPerAcquisitionCents: perUnit(totalSpendCents, wonDealsInWindow.length),
+      costPerLeadCents: perUnit(totalSpendCents, pipelines.length),
+      costPerAcquisitionCents: perUnit(totalSpendCents, allWonDeals.length),
     };
 
+    // Source and campaign rows are lifetime economics so their cost figures use
+    // the same basis as the lifetime spend they divide by.
     const sources = this.buildSourceRows(
-      windowPipelines,
-      wonDealsInWindow,
+      pipelines,
+      allWonDeals,
       pipelineByLead,
       performance,
     );
     const campaigns = this.buildCampaignRows(
-      windowPipelines,
-      wonDealsInWindow,
+      pipelines,
+      allWonDeals,
       pipelineByLead,
       performance,
     );
@@ -1056,7 +1083,13 @@ export class DefaultCrmService implements CrmService {
         accepted: acceptedQuotations.length,
         declined: quotations.filter((quotation) => quotation.status === 'declined').length,
         expired: quotations.filter((quotation) => quotation.status === 'expired').length,
-        totalValueCents: quotations.reduce((total, quotation) => total + quotation.amountCents, 0),
+        // Open quotation value only: including declined, expired or already
+        // accepted quotations overstates what is actually in play.
+        totalValueCents: quotations
+          .filter(
+            (quotation) => quotation.status === 'draft' || quotation.status === 'sent',
+          )
+          .reduce((total, quotation) => total + quotation.amountCents, 0),
         acceptedValueCents: acceptedQuotations.reduce(
           (total, quotation) => total + quotation.amountCents,
           0,

@@ -577,7 +577,14 @@ describe.skipIf(!available)('Milestone 1 acceptance journey', () => {
       expect(dashboard.body.quotations).toMatchObject({
         accepted: 1,
         acceptedValueCents: 4_200_000,
+        // The only quotation has been accepted, so nothing is still open.
+        totalValueCents: 0,
       });
+      // Spend comes from an undated provider cache, so cost metrics are
+      // lifetime while the period metrics above are windowed.
+      expect(dashboard.body.totals.spendBasis).toBe('lifetime');
+      // Conversion is cohort-consistent and therefore cannot exceed 100%.
+      expect(dashboard.body.totals.conversionRate).toBeLessThanOrEqual(100);
       expect(dashboard.body.campaigns).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
