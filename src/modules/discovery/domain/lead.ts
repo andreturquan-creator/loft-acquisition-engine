@@ -55,6 +55,11 @@ export interface LeadConsent {
   readonly at: Date | null;
   readonly version: string | null;
   readonly source: string | null;
+  /**
+   * SHA-256 of the canonical consent text for `version`. This is what makes the
+   * version verifiable evidence rather than an opaque client string.
+   */
+  readonly textHash: string | null;
   readonly marketingOptIn: boolean;
 }
 
@@ -93,6 +98,7 @@ export interface LeadConsentInput {
   readonly at?: Date | null;
   readonly version?: string | null;
   readonly source?: string | null;
+  readonly textHash?: string | null;
   readonly marketingOptIn?: boolean;
 }
 
@@ -295,6 +301,17 @@ function normalizeIntake(input: LeadIntakeInput | undefined, now: Date): LeadInt
     );
   }
 
+  // A version without the hash of its text is not evidence: nothing binds the
+  // version to the words the homeowner actually agreed to.
+  const consentTextHash = given ? (input?.consent?.textHash ?? null) : null;
+  if (given && (consentTextHash === null || !HASH_PATTERN.test(consentTextHash))) {
+    throw invalidLead(
+      'CONSENT_EVIDENCE_REQUIRED',
+      'A consented lead must record the SHA-256 of the accepted consent text',
+      'consentTextHash',
+    );
+  }
+
   const retentionExpiresAt = input?.retentionExpiresAt ?? null;
   if (retentionExpiresAt !== null && !isValidDate(retentionExpiresAt)) {
     throw invalidLead(
@@ -330,6 +347,7 @@ function normalizeIntake(input: LeadIntakeInput | undefined, now: Date): LeadInt
           )
         : null,
       source: given ? normalizeOptionalText(input?.consent?.source, 'consentSource', 120) : null,
+      textHash: consentTextHash,
       marketingOptIn: given && input?.consent?.marketingOptIn === true,
     },
     attribution: {

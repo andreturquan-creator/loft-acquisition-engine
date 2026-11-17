@@ -54,9 +54,10 @@ const MARKETING_CAMPAIGN_COLUMNS = `id, tenant_id, name, channel, public_key,
 const LEAD_COLUMNS = `id, tenant_id, ad_account_id, source, external_lead_id, form_id,
   campaign_id, campaign_key, ad_id, full_name, email, phone, postcode, property_type,
   loft_type, timeline, budget_cents, bedrooms, suitability, consent_given, consent_at,
-  consent_version, consent_source, marketing_opt_in, utm_source, utm_medium, utm_campaign,
-  utm_term, utm_content, landing_page, referrer, ip_hash, retention_expires_at, redacted_at,
-  message, status, warmth, raw_payload, captured_at, created_at, updated_at`;
+  consent_version, consent_source, consent_text_hash, marketing_opt_in, utm_source,
+  utm_medium, utm_campaign, utm_term, utm_content, landing_page, referrer, ip_hash,
+  retention_expires_at, redacted_at, message, status, warmth, raw_payload, captured_at,
+  created_at, updated_at`;
 
 interface AdAccountRow extends Record<string, unknown> {
   readonly id: string;
@@ -134,6 +135,7 @@ interface LeadRow extends Record<string, unknown> {
   readonly consent_at: Date | string | null;
   readonly consent_version: string | null;
   readonly consent_source: string | null;
+  readonly consent_text_hash: string | null;
   readonly marketing_opt_in: boolean;
   readonly utm_source: string | null;
   readonly utm_medium: string | null;
@@ -377,6 +379,7 @@ function mapLead(row: LeadRow): Lead {
         at: toNullableDate(row.consent_at, 'consent_at'),
         version: row.consent_version,
         source: row.consent_source,
+        textHash: row.consent_text_hash,
         marketingOptIn: row.marketing_opt_in,
       },
       attribution: {
@@ -731,12 +734,13 @@ export class PostgresDiscoveryRepository implements DiscoveryRepository {
            timeline, budget_cents, bedrooms, suitability, consent_given, consent_at,
            consent_version, consent_source, marketing_opt_in, utm_source, utm_medium,
            utm_campaign, utm_term, utm_content, landing_page, referrer, ip_hash,
-           retention_expires_at, redacted_at, message, status, warmth, raw_payload, captured_at
+           retention_expires_at, redacted_at, message, status, warmth, raw_payload, captured_at,
+           consent_text_hash
          )
          VALUES (
            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
            $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33,
-           $34, $35, $36, $37, $38::jsonb, $39
+           $34, $35, $36, $37, $38::jsonb, $39, $40
          )
          ON CONFLICT (tenant_id, source, external_lead_id) DO NOTHING
          RETURNING ${LEAD_COLUMNS}`,
@@ -780,6 +784,7 @@ export class PostgresDiscoveryRepository implements DiscoveryRepository {
           lead.warmth,
           serializedPayload,
           lead.capturedAt,
+          intake.consent.textHash,
         ],
       );
 

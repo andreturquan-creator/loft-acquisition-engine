@@ -19,6 +19,7 @@ import {
 } from '../domain/ad-account-connection.js';
 import { CampaignMetrics, type CampaignStatus } from '../domain/campaign-metrics.js';
 import { MarketingCampaign } from '../domain/campaign.js';
+import { resolveConsentPolicy } from '../domain/consent.js';
 import { isUuid } from '../domain/identifiers.js';
 import {
   Lead,
@@ -958,7 +959,12 @@ export class DefaultDiscoveryService implements DiscoveryService {
 
     const tenant = await this.requireActiveTenantBySlug(input.tenantSlug);
     const now = this.now();
-    const consentVersion = requireText(input.consentVersion, 'consentVersion', 40);
+    // The version is resolved against the server-side policy registry, never
+    // trusted as an opaque client string, and the hash of the exact wording is
+    // persisted with the lead as verifiable evidence.
+    const consentPolicy = resolveConsentPolicy(
+      requireText(input.consentVersion, 'consentVersion', 40),
+    );
     const campaignKey = optionalText(input.campaignKey, 'campaignKey', 100);
     const campaign =
       campaignKey === null
@@ -1010,8 +1016,9 @@ export class DefaultDiscoveryService implements DiscoveryService {
         consent: {
           given: true,
           at: now,
-          version: consentVersion,
+          version: consentPolicy.version,
           source: 'website_enquiry_form',
+          textHash: consentPolicy.textHash,
           marketingOptIn: input.marketingOptIn === true,
         },
         attribution: {
@@ -1078,7 +1085,8 @@ export class DefaultDiscoveryService implements DiscoveryService {
       metadata: {
         source: lead.source,
         campaignKey: lead.intake.attribution.campaignKey,
-        consentVersion,
+        consentVersion: lead.intake.consent.version,
+        consentTextHash: lead.intake.consent.textHash,
       },
       occurredAt: now,
     });

@@ -11,6 +11,7 @@ import { createAuthorizationGuards } from '../../src/interface/http/middleware/r
 import { createAiEngineModule, type AiEngineModule } from '../../src/modules/ai-engine/index.js';
 import { createCrmModule } from '../../src/modules/crm/index.js';
 import { createDiscoveryModule } from '../../src/modules/discovery/index.js';
+import { CURRENT_CONSENT_POLICY } from '../../src/modules/discovery/domain/consent.js';
 import { createTenantModule } from '../../src/modules/tenant/index.js';
 import type { ModuleContext, Role } from '../../src/shared/index.js';
 import {
@@ -301,7 +302,8 @@ describe.skipIf(!available)('Milestone 1 acceptance journey', () => {
 
       const stored = await fixture.database.query<Record<string, unknown>>(
         `SELECT tenant_id, source, campaign_key, consent_given, consent_version,
-                loft_type, timeline, budget_cents, retention_expires_at, ip_hash, email, phone
+                consent_text_hash, loft_type, timeline, budget_cents, retention_expires_at,
+                ip_hash, email, phone
          FROM discovery.leads
          WHERE id = $1`,
         [leadId],
@@ -320,6 +322,8 @@ describe.skipIf(!available)('Milestone 1 acceptance journey', () => {
         email: 'sam.taylor@example.com',
         phone: '+447700900123',
       });
+      // Consent is evidence only if the hash matches the canonical policy text.
+      expect(stored.rows[0]?.consent_text_hash).toBe(CURRENT_CONSENT_POLICY.textHash);
       expect(stored.rows[0]?.retention_expires_at).not.toBeNull();
       expect(String(stored.rows[0]?.ip_hash)).toMatch(/^[0-9a-f]{64}$/);
 
@@ -636,6 +640,15 @@ describe.skipIf(!available)('Milestone 1 acceptance journey', () => {
         .send({ ...enquiry, campaignKey: 'not-a-campaign' });
       expect(unknownCampaign.status).toBe(400);
       expect(unknownCampaign.body.code).toBe('UNKNOWN_CAMPAIGN');
+
+      // A consent version the server cannot resolve to canonical text is not
+      // evidence, so intake refuses it rather than recording an unverifiable
+      // claim.
+      const unknownConsent = await request(fixture.app.express)
+        .post('/api/v1/discovery/public/leads')
+        .send({ ...enquiry, consentVersion: '1999-01' });
+      expect(unknownConsent.status).toBe(400);
+      expect(unknownConsent.body.code).toBe('UNKNOWN_CONSENT_VERSION');
 
       const honeypot = await request(fixture.app.express)
         .post('/api/v1/discovery/public/leads')
