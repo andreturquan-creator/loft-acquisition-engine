@@ -1,50 +1,39 @@
 # ==========================================================================
-# LoftBuild.os — API (loft-acquisition-engine)
-# Modular monolith: tenant, billing, discovery, outreach, ai-engine.
+# LoftBuild.os — API / modular monolith (loft-acquisition-engine)
+# Superset of the previous rules; adds the build, cache and data artifacts
+# that actually accumulated here.
 # ==========================================================================
 
-# --- Dependencies ---------------------------------------------------------
+# Dependencies
 node_modules/
 .pnpm-store/
 .pnpm/
 .yarn/
 .pnp.*
 
-# --- Build output ---------------------------------------------------------
+# Build output
 dist/
 build/
 out/
 *.tsbuildinfo
 *.js.map
-*.d.ts.map
 .swc/
 .turbo/
 .nx/
-
-# --- Caches ---------------------------------------------------------------
 .cache/
+.eslintcache
 .vite/
 .vitest/
-.vitest-cache/
-.npm/
-.eslintcache
 
-# --- Testing --------------------------------------------------------------
+# Tests and coverage
 coverage/
 .nyc_output/
 test-results/
 playwright-report/
 blob-report/
-.lighthouseci/
 *.lcov
 
-# --- Browser profiles -----------------------------------------------------
-.chrome-*/
-.chromium/
-.playwright/
-puppeteer/
-
-# --- Environment and secrets ---------------------------------------------
+# Environment and secrets
 .env
 .env.*
 !.env.example
@@ -53,11 +42,11 @@ puppeteer/
 secrets/
 *.pem
 *.key
-.p12
-.pfx
-.jks
+*.p12
+*.pfx
+*.jks
 
-# --- Logs -----------------------------------------------------------------
+# Logs
 logs/
 *.log
 npm-debug.log*
@@ -66,12 +55,7 @@ yarn-debug.log*
 yarn-error.log*
 *.pid
 
-# --- Operating systems ----------------------------------------------------
-.DS_Store
-Thumbs.db
-desktop.ini
-
-# --- Local infrastructure and data ---------------------------------------
+# Local infrastructure and data
 pgdata/
 postgres-data/
 .docker/
@@ -84,19 +68,27 @@ docker-compose.override.yml
 tmp/
 temp/
 
-# --- Generated dumps ------------------------------------------------------
+# Browser automation profiles
+.chrome-*/
+.chromium/
+
+# Generated dumps
 folder-structure.txt
 
-# --- Editors --------------------------------------------------------------
+# Editors and operating systems
 .vscode/*
 !.vscode/extensions.json
 !.vscode/settings.json
 .idea/
 *.iml
 *.swp
-*~
+.DS_Store
+Thumbs.db
+desktop.ini
+Icon\r
+._*
 
-# --- Sync / conflict artifacts -------------------------------------------
+# Sync / conflict artifacts
 *.icloud
 *conflicted copy*
 *.orig

@@ -31,6 +31,7 @@ import {
   CampaignMetrics,
   type CampaignMetricsSnapshot,
 } from '../../src/modules/discovery/domain/campaign-metrics.js';
+import { type MarketingCampaign } from '../../src/modules/discovery/domain/campaign.js';
 import {
   Lead,
   type CaptureLeadInput,
@@ -276,6 +277,7 @@ function leadNotification(
 class InMemoryDiscoveryRepository implements DiscoveryRepository {
   readonly accounts = new Map<string, AdAccountConnection>();
   readonly campaigns = new Map<string, CampaignMetrics>();
+  readonly marketingCampaigns = new Map<string, MarketingCampaign>();
   readonly leads = new Map<string, Lead>();
   readonly outboxEvents: OutboxEventRecord[] = [];
 
@@ -356,6 +358,54 @@ class InMemoryDiscoveryRepository implements DiscoveryRepository {
         .sort((left, right) => right.spendCents - left.spendCents)
         .slice(0, limit),
     );
+  }
+
+  saveMarketingCampaign(campaign: MarketingCampaign): Promise<MarketingCampaign> {
+    this.marketingCampaigns.set(`${campaign.tenantId}:${campaign.publicKey}`, campaign);
+    return Promise.resolve(campaign);
+  }
+
+  findMarketingCampaignByPublicKey(
+    tenantId: string,
+    publicKey: string,
+  ): Promise<MarketingCampaign | undefined> {
+    return Promise.resolve(this.marketingCampaigns.get(`${tenantId}:${publicKey}`));
+  }
+
+  listMarketingCampaigns(tenantId: string, limit: number): Promise<readonly MarketingCampaign[]> {
+    return Promise.resolve(
+      [...this.marketingCampaigns.values()]
+        .filter((campaign) => campaign.tenantId === tenantId)
+        .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime())
+        .slice(0, limit),
+    );
+  }
+
+  findLeadById(tenantId: string, leadId: string): Promise<Lead | undefined> {
+    return Promise.resolve(
+      [...this.leads.values()].find((lead) => lead.tenantId === tenantId && lead.id === leadId),
+    );
+  }
+
+  updateLead(lead: Lead): Promise<Lead> {
+    const key = `${lead.tenantId}:${lead.source}:${lead.externalLeadId}`;
+    this.leads.set(key, lead);
+    return Promise.resolve(lead);
+  }
+
+  redactExpiredLeads(tenantId: string, now: Date): Promise<number> {
+    let redacted = 0;
+    for (const [key, lead] of this.leads) {
+      if (lead.tenantId !== tenantId || lead.isRedacted()) {
+        continue;
+      }
+      const expiresAt = lead.intake.retentionExpiresAt;
+      if (expiresAt !== null && expiresAt.getTime() <= now.getTime()) {
+        this.leads.set(key, lead.redact(now));
+        redacted += 1;
+      }
+    }
+    return Promise.resolve(redacted);
   }
 
   findLeadByExternalId(
@@ -1401,6 +1451,7 @@ describe('module registry', () => {
       'discovery',
       'ai-engine',
       'outreach',
+      'crm',
     ]);
     expect(() => createModules(context, ['discovery'])).toThrow(/requires the tenant module/);
   });

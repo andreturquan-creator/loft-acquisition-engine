@@ -3,7 +3,7 @@
 ## 1. Goals and constraints
 
 Loft Acquisition Engine is a modular monolith. It has one deployable, one PostgreSQL
-database, one HTTP surface, and five bounded contexts. The architecture optimizes for:
+database, one HTTP surface, and six bounded contexts. The architecture optimizes for:
 
 1. **Strict context isolation.** A context can change its schema and internals without
    touching another context.
@@ -59,6 +59,7 @@ flowchart LR
 | `discovery` | AdAccountConnection, Lead, CampaignMetrics    | Facebook Graph/Marketing API |
 | `ai-engine` | LeadAssessment, ScoringConfiguration          | None (deterministic rubric)  |
 | `outreach`  | MessageTemplate, Sequence, OutboundMessage    | SendGrid, Twilio, WhatsApp   |
+| `crm`       | LeadPipeline, Appointment, Quotation, Deal    | None                         |
 
 ### What each context may depend on
 
@@ -68,7 +69,7 @@ flowchart LR
 - Injected ports (`Database`, `EventBus`, `Logger`).
 - Integration-specific configuration passed as an explicit factory argument by the
   composition root. Modules must not import `src/config/**` or read `process.env` directly.
-- `billing`, `discovery`, `ai-engine` and `outreach` may additionally depend on the public
+- `billing`, `discovery`, `ai-engine`, `outreach` and `crm` may additionally depend on the public
   verification contract exported by `src/modules/tenant/index.ts`. `ai-engine` may depend on
   discovery's read-only `LeadLookup` projection, and `outreach` on discovery's
   `LeadContactLookup` projection, both exported by `src/modules/discovery/index.ts`. These are

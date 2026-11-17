@@ -1,5 +1,6 @@
 import type { AdAccountConnection } from '../../domain/ad-account-connection.js';
 import type { CampaignMetrics } from '../../domain/campaign-metrics.js';
+import type { MarketingCampaign } from '../../domain/campaign.js';
 import type { Lead, LeadSource } from '../../domain/lead.js';
 
 /**
@@ -55,11 +56,23 @@ export interface DiscoveryRepository {
 
   listCampaignMetrics(tenantId: string, limit: number): Promise<readonly CampaignMetrics[]>;
 
+  /** First-party attribution campaigns, keyed by a tenant-scoped public handle. */
+  saveMarketingCampaign(campaign: MarketingCampaign): Promise<MarketingCampaign>;
+
+  findMarketingCampaignByPublicKey(
+    tenantId: string,
+    publicKey: string,
+  ): Promise<MarketingCampaign | undefined>;
+
+  listMarketingCampaigns(tenantId: string, limit: number): Promise<readonly MarketingCampaign[]>;
+
   findLeadByExternalId(
     tenantId: string,
     source: LeadSource,
     externalLeadId: string,
   ): Promise<Lead | undefined>;
+
+  findLeadById(tenantId: string, leadId: string): Promise<Lead | undefined>;
 
   /**
    * Inserts the lead and its outbox event atomically. A duplicate
@@ -67,6 +80,16 @@ export interface DiscoveryRepository {
    * outbox event, which is what makes webhook redelivery safe.
    */
   saveLeadWithOutbox(record: LeadIngestionRecord): Promise<LeadIngestionOutcome>;
+
+  /** Replaces the mutable fields of an existing tenant-scoped lead. */
+  updateLead(lead: Lead): Promise<Lead>;
+
+  /**
+   * Bulk redaction for the retention control. Returns the number of leads
+   * anonymised. Redaction is deliberately a set-based statement: the job never
+   * loads contact data into application memory.
+   */
+  redactExpiredLeads(tenantId: string, now: Date): Promise<number>;
 
   listLeads(tenantId: string, limit: number): Promise<readonly Lead[]>;
 }

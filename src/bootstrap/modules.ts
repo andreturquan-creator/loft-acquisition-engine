@@ -3,6 +3,7 @@ import { MODULE_ORDER } from '../shared/index.js';
 import type { AppConfig } from '../config/env.js';
 import { createAiEngineModule } from '../modules/ai-engine/index.js';
 import { createBillingModule, type BillingStripeOptions } from '../modules/billing/index.js';
+import { createCrmModule } from '../modules/crm/index.js';
 import {
   createDiscoveryModule,
   type DiscoveryModule,
@@ -12,6 +13,13 @@ import { createOutreachModule } from '../modules/outreach/index.js';
 import { createTenantModule } from '../modules/tenant/index.js';
 
 export type OutreachIntegrationOptions = AppConfig['integrations']['outreach'];
+
+export interface PrivacyOptions {
+  /** Optional pepper for pseudonymising first-party enquiry IPs. */
+  readonly intakeHashSalt?: string;
+  /** Months a first-party enquiry is retained before redaction. */
+  readonly leadRetentionMonths?: number;
+}
 
 /**
  * Fallback used only when the registry is constructed without integration
@@ -60,6 +68,7 @@ export function createModules(
   stripe: BillingStripeOptions = {},
   facebook: FacebookIntegrationOptions = {},
   outreach: OutreachIntegrationOptions | undefined = undefined,
+  privacy: PrivacyOptions = {},
 ): readonly AppModule[] {
   const enabledNames = new Set(enabled);
 
@@ -80,6 +89,12 @@ export function createModules(
   }
   if (enabledNames.has('outreach') && !enabledNames.has('discovery')) {
     throw new Error('The outreach module requires the discovery module to be enabled');
+  }
+  if (enabledNames.has('crm') && !enabledNames.has('tenant')) {
+    throw new Error('The crm module requires the tenant module to be enabled');
+  }
+  if (enabledNames.has('crm') && !enabledNames.has('discovery')) {
+    throw new Error('The crm module requires the discovery module to be enabled');
   }
 
   const tenantModule = enabledNames.has('tenant') ? createTenantModule(context) : undefined;
@@ -117,7 +132,12 @@ export function createModules(
       }
       discoveryModule = createDiscoveryModule(context, {
         tenantVerification: tenantModule,
+        tenantDirectory: tenantModule,
         facebook,
+        ...(privacy.intakeHashSalt === undefined ? {} : { intakeHashSalt: privacy.intakeHashSalt }),
+        ...(privacy.leadRetentionMonths === undefined
+          ? {}
+          : { retentionMonths: privacy.leadRetentionMonths }),
       });
       modules.push(discoveryModule);
       continue;
@@ -155,6 +175,20 @@ export function createModules(
           senderName: settings.senderName,
           quietHours: settings.quietHours,
           dailyLimit: settings.dailyLimit,
+        }),
+      );
+      continue;
+    }
+
+    if (name === 'crm') {
+      if (tenantModule === undefined || discoveryModule === undefined) {
+        throw new Error('The crm module requires the tenant and discovery modules');
+      }
+      modules.push(
+        createCrmModule(context, {
+          tenantVerification: tenantModule,
+          leadDirectory: discoveryModule,
+          campaignPerformance: discoveryModule,
         }),
       );
       continue;

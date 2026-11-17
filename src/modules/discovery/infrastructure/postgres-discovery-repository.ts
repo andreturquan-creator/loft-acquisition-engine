@@ -12,13 +12,26 @@ import {
   type CampaignStatus,
 } from '../domain/campaign-metrics.js';
 import {
+  isMarketingCampaignStatus,
+  isMarketingChannel,
+  MarketingCampaign,
+  type MarketingChannel,
+  type MarketingCampaignStatus,
+} from '../domain/campaign.js';
+import {
   isLeadSource,
   isLeadStatus,
+  isLeadTimeline,
   isLeadWarmth,
+  isLoftType,
+  isSuitabilityStatus,
   Lead,
   type LeadSource,
   type LeadStatus,
   type LeadWarmth,
+  type LeadTimeline,
+  type LoftType,
+  type SuitabilityStatus,
 } from '../domain/lead.js';
 import type {
   DiscoveryRepository,
@@ -34,9 +47,16 @@ const CAMPAIGN_COLUMNS = `id, tenant_id, ad_account_id, external_campaign_id, na
   objective, daily_budget, lifetime_budget, spend_cents, impressions, clicks, leads,
   synced_at, created_at, updated_at`;
 
+const MARKETING_CAMPAIGN_COLUMNS = `id, tenant_id, name, channel, public_key,
+  external_campaign_id, utm_source, utm_medium, utm_campaign, landing_page, status,
+  created_at, updated_at`;
+
 const LEAD_COLUMNS = `id, tenant_id, ad_account_id, source, external_lead_id, form_id,
-  campaign_id, ad_id, full_name, email, phone, postcode, property_type, message, status,
-  warmth, raw_payload, captured_at, created_at, updated_at`;
+  campaign_id, campaign_key, ad_id, full_name, email, phone, postcode, property_type,
+  loft_type, timeline, budget_cents, bedrooms, suitability, consent_given, consent_at,
+  consent_version, consent_source, marketing_opt_in, utm_source, utm_medium, utm_campaign,
+  utm_term, utm_content, landing_page, referrer, ip_hash, retention_expires_at, redacted_at,
+  message, status, warmth, raw_payload, captured_at, created_at, updated_at`;
 
 interface AdAccountRow extends Record<string, unknown> {
   readonly id: string;
@@ -74,6 +94,22 @@ interface CampaignRow extends Record<string, unknown> {
   readonly updated_at: Date | string;
 }
 
+interface MarketingCampaignRow extends Record<string, unknown> {
+  readonly id: string;
+  readonly tenant_id: string;
+  readonly name: string;
+  readonly channel: string;
+  readonly public_key: string;
+  readonly external_campaign_id: string | null;
+  readonly utm_source: string | null;
+  readonly utm_medium: string | null;
+  readonly utm_campaign: string | null;
+  readonly landing_page: string | null;
+  readonly status: string;
+  readonly created_at: Date | string;
+  readonly updated_at: Date | string;
+}
+
 interface LeadRow extends Record<string, unknown> {
   readonly id: string;
   readonly tenant_id: string;
@@ -82,12 +118,33 @@ interface LeadRow extends Record<string, unknown> {
   readonly external_lead_id: string;
   readonly form_id: string | null;
   readonly campaign_id: string | null;
+  readonly campaign_key: string | null;
   readonly ad_id: string | null;
   readonly full_name: string | null;
   readonly email: string | null;
   readonly phone: string | null;
   readonly postcode: string | null;
   readonly property_type: string | null;
+  readonly loft_type: string | null;
+  readonly timeline: string | null;
+  readonly budget_cents: number | null;
+  readonly bedrooms: number | null;
+  readonly suitability: string;
+  readonly consent_given: boolean;
+  readonly consent_at: Date | string | null;
+  readonly consent_version: string | null;
+  readonly consent_source: string | null;
+  readonly marketing_opt_in: boolean;
+  readonly utm_source: string | null;
+  readonly utm_medium: string | null;
+  readonly utm_campaign: string | null;
+  readonly utm_term: string | null;
+  readonly utm_content: string | null;
+  readonly landing_page: string | null;
+  readonly referrer: string | null;
+  readonly ip_hash: string | null;
+  readonly retention_expires_at: Date | string | null;
+  readonly redacted_at: Date | string | null;
   readonly message: string | null;
   readonly status: string;
   readonly warmth: string;
@@ -155,6 +212,20 @@ function toCampaignStatus(value: string): CampaignStatus {
   return value;
 }
 
+function toMarketingChannel(value: string): MarketingChannel {
+  if (!isMarketingChannel(value)) {
+    throw discoveryDataCorruption('channel');
+  }
+  return value;
+}
+
+function toMarketingCampaignStatus(value: string): MarketingCampaignStatus {
+  if (!isMarketingCampaignStatus(value)) {
+    throw discoveryDataCorruption('status');
+  }
+  return value;
+}
+
 function toLeadSource(value: string): LeadSource {
   if (!isLeadSource(value)) {
     throw discoveryDataCorruption('source');
@@ -172,6 +243,33 @@ function toLeadStatus(value: string): LeadStatus {
 function toLeadWarmth(value: string): LeadWarmth {
   if (!isLeadWarmth(value)) {
     throw discoveryDataCorruption('warmth');
+  }
+  return value;
+}
+
+function toLoftType(value: string | null): LoftType | null {
+  if (value === null) {
+    return null;
+  }
+  if (!isLoftType(value)) {
+    throw discoveryDataCorruption('loft_type');
+  }
+  return value;
+}
+
+function toLeadTimeline(value: string | null): LeadTimeline | null {
+  if (value === null) {
+    return null;
+  }
+  if (!isLeadTimeline(value)) {
+    throw discoveryDataCorruption('timeline');
+  }
+  return value;
+}
+
+function toSuitability(value: string): SuitabilityStatus {
+  if (!isSuitabilityStatus(value)) {
+    throw discoveryDataCorruption('suitability');
   }
   return value;
 }
@@ -231,6 +329,24 @@ function mapCampaign(row: CampaignRow): CampaignMetrics {
   });
 }
 
+function mapMarketingCampaign(row: MarketingCampaignRow): MarketingCampaign {
+  return MarketingCampaign.reconstitute({
+    id: row.id,
+    tenantId: row.tenant_id,
+    name: row.name,
+    channel: toMarketingChannel(row.channel),
+    publicKey: row.public_key,
+    externalCampaignId: row.external_campaign_id,
+    utmSource: row.utm_source,
+    utmMedium: row.utm_medium,
+    utmCampaign: row.utm_campaign,
+    landingPage: row.landing_page,
+    status: toMarketingCampaignStatus(row.status),
+    createdAt: toDate(row.created_at, 'created_at'),
+    updatedAt: toDate(row.updated_at, 'updated_at'),
+  });
+}
+
 function mapLead(row: LeadRow): Lead {
   return Lead.reconstitute({
     id: row.id,
@@ -250,6 +366,33 @@ function mapLead(row: LeadRow): Lead {
     status: toLeadStatus(row.status),
     warmth: toLeadWarmth(row.warmth),
     rawPayload: toJsonObject(row.raw_payload),
+    intake: {
+      loftType: toLoftType(row.loft_type),
+      timeline: toLeadTimeline(row.timeline),
+      budgetCents: row.budget_cents,
+      bedrooms: row.bedrooms,
+      suitability: toSuitability(row.suitability),
+      consent: {
+        given: row.consent_given,
+        at: toNullableDate(row.consent_at, 'consent_at'),
+        version: row.consent_version,
+        source: row.consent_source,
+        marketingOptIn: row.marketing_opt_in,
+      },
+      attribution: {
+        campaignKey: row.campaign_key,
+        utmSource: row.utm_source,
+        utmMedium: row.utm_medium,
+        utmCampaign: row.utm_campaign,
+        utmTerm: row.utm_term,
+        utmContent: row.utm_content,
+        landingPage: row.landing_page,
+        referrer: row.referrer,
+      },
+      retentionExpiresAt: toNullableDate(row.retention_expires_at, 'retention_expires_at'),
+      ipHash: row.ip_hash,
+    },
+    redactedAt: toNullableDate(row.redacted_at, 'redacted_at'),
     capturedAt: toDate(row.captured_at, 'captured_at'),
     createdAt: toDate(row.created_at, 'created_at'),
     updatedAt: toDate(row.updated_at, 'updated_at'),
@@ -468,6 +611,83 @@ export class PostgresDiscoveryRepository implements DiscoveryRepository {
     return result.rows.map(mapCampaign);
   }
 
+  async saveMarketingCampaign(campaign: MarketingCampaign): Promise<MarketingCampaign> {
+    try {
+      const result = await this.database.query<MarketingCampaignRow>(
+        `INSERT INTO discovery.campaigns (
+           id, tenant_id, name, channel, public_key, external_campaign_id,
+           utm_source, utm_medium, utm_campaign, landing_page, status
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         ON CONFLICT (tenant_id, public_key) DO UPDATE
+           SET name = EXCLUDED.name,
+               channel = EXCLUDED.channel,
+               external_campaign_id = EXCLUDED.external_campaign_id,
+               utm_source = EXCLUDED.utm_source,
+               utm_medium = EXCLUDED.utm_medium,
+               utm_campaign = EXCLUDED.utm_campaign,
+               landing_page = EXCLUDED.landing_page,
+               status = EXCLUDED.status
+         RETURNING ${MARKETING_CAMPAIGN_COLUMNS}`,
+        [
+          campaign.id,
+          campaign.tenantId,
+          campaign.name,
+          campaign.channel,
+          campaign.publicKey,
+          campaign.externalCampaignId,
+          campaign.utmSource,
+          campaign.utmMedium,
+          campaign.utmCampaign,
+          campaign.landingPage,
+          campaign.status,
+        ],
+      );
+
+      return mapMarketingCampaign(requireRow(result.rows, 'campaign'));
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        throw AppError.conflict(
+          'A campaign with this public key already exists',
+          'CAMPAIGN_PUBLIC_KEY_TAKEN',
+        );
+      }
+      throw error;
+    }
+  }
+
+  async findMarketingCampaignByPublicKey(
+    tenantId: string,
+    publicKey: string,
+  ): Promise<MarketingCampaign | undefined> {
+    const result = await this.database.query<MarketingCampaignRow>(
+      `SELECT ${MARKETING_CAMPAIGN_COLUMNS}
+       FROM discovery.campaigns
+       WHERE tenant_id = $1 AND public_key = $2
+       LIMIT 1`,
+      [tenantId, publicKey],
+    );
+
+    const row = result.rows[0];
+    return row === undefined ? undefined : mapMarketingCampaign(row);
+  }
+
+  async listMarketingCampaigns(
+    tenantId: string,
+    limit: number,
+  ): Promise<readonly MarketingCampaign[]> {
+    const result = await this.database.query<MarketingCampaignRow>(
+      `SELECT ${MARKETING_CAMPAIGN_COLUMNS}
+       FROM discovery.campaigns
+       WHERE tenant_id = $1
+       ORDER BY created_at DESC, id ASC
+       LIMIT $2`,
+      [tenantId, limit],
+    );
+
+    return result.rows.map(mapMarketingCampaign);
+  }
+
   async findLeadByExternalId(
     tenantId: string,
     source: LeadSource,
@@ -485,20 +705,38 @@ export class PostgresDiscoveryRepository implements DiscoveryRepository {
     return row === undefined ? undefined : mapLead(row);
   }
 
+  async findLeadById(tenantId: string, leadId: string): Promise<Lead | undefined> {
+    const result = await this.database.query<LeadRow>(
+      `SELECT ${LEAD_COLUMNS}
+       FROM discovery.leads
+       WHERE tenant_id = $1 AND id = $2
+       LIMIT 1`,
+      [tenantId, leadId],
+    );
+
+    const row = result.rows[0];
+    return row === undefined ? undefined : mapLead(row);
+  }
+
   async saveLeadWithOutbox(record: LeadIngestionRecord): Promise<LeadIngestionOutcome> {
     const lead = record.lead;
+    const intake = lead.intake;
     const serializedPayload = JSON.stringify(lead.rawPayload) ?? '{}';
 
     return this.database.transaction<LeadIngestionOutcome>(async (transaction) => {
       const result = await transaction.query<LeadRow>(
         `INSERT INTO discovery.leads (
            id, tenant_id, ad_account_id, source, external_lead_id, form_id, campaign_id,
-           ad_id, full_name, email, phone, postcode, property_type, message, status,
-           warmth, raw_payload, captured_at
+           campaign_key, ad_id, full_name, email, phone, postcode, property_type, loft_type,
+           timeline, budget_cents, bedrooms, suitability, consent_given, consent_at,
+           consent_version, consent_source, marketing_opt_in, utm_source, utm_medium,
+           utm_campaign, utm_term, utm_content, landing_page, referrer, ip_hash,
+           retention_expires_at, redacted_at, message, status, warmth, raw_payload, captured_at
          )
          VALUES (
-           $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
-           $17::jsonb, $18
+           $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
+           $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33,
+           $34, $35, $36, $37, $38::jsonb, $39
          )
          ON CONFLICT (tenant_id, source, external_lead_id) DO NOTHING
          RETURNING ${LEAD_COLUMNS}`,
@@ -510,12 +748,33 @@ export class PostgresDiscoveryRepository implements DiscoveryRepository {
           lead.externalLeadId,
           lead.formId,
           lead.campaignId,
+          intake.attribution.campaignKey,
           lead.adId,
           lead.fullName,
           lead.email,
           lead.phone,
           lead.postcode,
           lead.propertyType,
+          intake.loftType,
+          intake.timeline,
+          intake.budgetCents,
+          intake.bedrooms,
+          intake.suitability,
+          intake.consent.given,
+          intake.consent.at,
+          intake.consent.version,
+          intake.consent.source,
+          intake.consent.marketingOptIn,
+          intake.attribution.utmSource,
+          intake.attribution.utmMedium,
+          intake.attribution.utmCampaign,
+          intake.attribution.utmTerm,
+          intake.attribution.utmContent,
+          intake.attribution.landingPage,
+          intake.attribution.referrer,
+          intake.ipHash,
+          intake.retentionExpiresAt,
+          lead.redactedAt,
           lead.message,
           lead.status,
           lead.warmth,
@@ -544,6 +803,103 @@ export class PostgresDiscoveryRepository implements DiscoveryRepository {
 
       return { status: 'ingested', lead: mapLead(row) };
     });
+  }
+
+  async updateLead(lead: Lead): Promise<Lead> {
+    const intake = lead.intake;
+    const result = await this.database.query<LeadRow>(
+      `UPDATE discovery.leads
+       SET full_name = $3,
+           email = $4,
+           phone = $5,
+           postcode = $6,
+           message = $7,
+           raw_payload = $8::jsonb,
+           status = $9,
+           warmth = $10,
+           loft_type = $11,
+           timeline = $12,
+           budget_cents = $13,
+           bedrooms = $14,
+           suitability = $15,
+           consent_given = $16,
+           consent_at = $17,
+           consent_version = $18,
+           consent_source = $19,
+           marketing_opt_in = $20,
+           utm_source = $21,
+           utm_medium = $22,
+           utm_campaign = $23,
+           utm_term = $24,
+           utm_content = $25,
+           landing_page = $26,
+           referrer = $27,
+           ip_hash = $28,
+           retention_expires_at = $29,
+           redacted_at = $30
+       WHERE tenant_id = $1 AND id = $2
+       RETURNING ${LEAD_COLUMNS}`,
+      [
+        lead.tenantId,
+        lead.id,
+        lead.fullName,
+        lead.email,
+        lead.phone,
+        lead.postcode,
+        lead.message,
+        JSON.stringify(lead.rawPayload) ?? '{}',
+        lead.status,
+        lead.warmth,
+        intake.loftType,
+        intake.timeline,
+        intake.budgetCents,
+        intake.bedrooms,
+        intake.suitability,
+        intake.consent.given,
+        intake.consent.at,
+        intake.consent.version,
+        intake.consent.source,
+        intake.consent.marketingOptIn,
+        intake.attribution.utmSource,
+        intake.attribution.utmMedium,
+        intake.attribution.utmCampaign,
+        intake.attribution.utmTerm,
+        intake.attribution.utmContent,
+        intake.attribution.landingPage,
+        intake.attribution.referrer,
+        intake.ipHash,
+        intake.retentionExpiresAt,
+        lead.redactedAt,
+      ],
+    );
+
+    const row = result.rows[0];
+    if (row === undefined) {
+      throw AppError.notFound('Lead not found');
+    }
+    return mapLead(row);
+  }
+
+  async redactExpiredLeads(tenantId: string, now: Date): Promise<number> {
+    const result = await this.database.query(
+      `UPDATE discovery.leads
+       SET full_name = NULL,
+           email = NULL,
+           phone = NULL,
+           postcode = NULL,
+           message = NULL,
+           raw_payload = '{}'::jsonb,
+           status = 'archived',
+           redacted_at = $2,
+           retention_expires_at = NULL
+       WHERE tenant_id = $1
+         AND redacted_at IS NULL
+         AND retention_expires_at IS NOT NULL
+         AND retention_expires_at <= $2`,
+      [tenantId, now],
+    );
+
+    return result.rowCount ?? 0;
   }
 
   async listLeads(tenantId: string, limit: number): Promise<readonly Lead[]> {

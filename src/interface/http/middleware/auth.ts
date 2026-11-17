@@ -48,7 +48,12 @@ const RSA_ALGORITHMS = new Set(['RS256', 'RS384', 'RS512', 'PS256', 'PS384', 'PS
 const EC_ALGORITHMS = new Set(['ES256', 'ES384']);
 const SUPPORTED_ALGORITHMS = new Set([...RSA_ALGORITHMS, ...EC_ALGORITHMS]);
 
-const ROLE_RANK: Readonly<Record<Role, number>> = { owner: 3, admin: 2, operator: 1 };
+const ROLE_RANK: Readonly<Record<Role, number>> = {
+  platform_admin: 4,
+  owner: 3,
+  admin: 2,
+  operator: 1,
+};
 
 interface JwtHeader {
   readonly alg: string;
@@ -657,6 +662,9 @@ export function isPublicApiRoute(path: string, method = 'GET'): boolean {
   return (
     path === '/billing/webhook' ||
     path === '/discovery/webhook/facebook' ||
+    path === '/discovery/public/leads' ||
+    /^\/discovery\/public\/campaigns\/[^/]+$/.test(path) ||
+    /^\/discovery\/public\/clients\/[^/]+$/.test(path) ||
     /^\/outreach\/webhooks\/[^/]+$/.test(path)
   );
 }

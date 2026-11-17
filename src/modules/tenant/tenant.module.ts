@@ -9,6 +9,8 @@ import type {
 } from '../../shared/index.js';
 import {
   DefaultTenantService,
+  type TenantDirectory,
+  type TenantDirectoryEntry,
   type TenantService,
   type TenantVerificationService,
 } from './application/tenant-service.js';
@@ -31,7 +33,7 @@ const MOUNT_PATH = '/tenants' as const;
  * and router so `ModuleManager` can mount the module before startup. Resource
  * acquisition would belong in `start()`.
  */
-export class TenantModule implements AppModule, TenantVerificationService {
+export class TenantModule implements AppModule, TenantVerificationService, TenantDirectory {
   readonly name = MODULE_NAME;
   readonly mountPath = MOUNT_PATH;
   readonly router: Router;
@@ -54,7 +56,12 @@ export class TenantModule implements AppModule, TenantVerificationService {
     this.guards = context.guards;
     const repository = new PostgresTenantRepository(context.database);
     const memberships = new PostgresMembershipRepository(context.database);
-    this.service = new DefaultTenantService(repository, context.eventBus, context.logger);
+    this.service = new DefaultTenantService(
+      repository,
+      context.eventBus,
+      context.logger,
+      context.audit,
+    );
     this.membership = {
       verify: (tenantId, userId) => memberships.find(tenantId, userId),
     };
@@ -79,6 +86,14 @@ export class TenantModule implements AppModule, TenantVerificationService {
    */
   async verify(tenantId: string): Promise<TenantVerification> {
     return this.service.verify(tenantId);
+  }
+
+  /**
+   * Slug-addressed tenant projection for the public enquiry endpoint. It
+   * exposes the organisation that owns a marketing slug and nothing else.
+   */
+  resolveBySlug(slug: string): Promise<TenantDirectoryEntry | undefined> {
+    return this.service.resolveBySlug(slug);
   }
 
   start(): void {

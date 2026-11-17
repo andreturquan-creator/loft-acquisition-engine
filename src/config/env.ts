@@ -58,6 +58,12 @@ export interface AppConfig {
   readonly logging: {
     readonly level: LogLevel;
   };
+  readonly privacy: {
+    /** Optional pepper for pseudonymising first-party enquiry IPs. */
+    readonly intakeHashSalt?: string;
+    /** Months a first-party enquiry is retained before redaction. */
+    readonly leadRetentionMonths: number;
+  };
   readonly modules: {
     readonly enabled: readonly ModuleName[];
   };
@@ -478,6 +484,8 @@ const RawEnvSchema = z
     LOG_LEVEL: z
       .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
       .default('info'),
+    INTAKE_HASH_SALT: optionalSecret,
+    LEAD_RETENTION_MONTHS: z.coerce.number().int().min(1).max(120).default(24),
     REQUEST_TIMEOUT_MS: z.coerce.number().int().min(1000).max(300_000).default(30_000),
     SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120_000).default(10_000),
     BODY_LIMIT: BodyLimitSchema,
@@ -609,6 +617,22 @@ const RawEnvSchema = z
         code: 'custom',
         path: ['MODULES_ENABLED'],
         message: 'outreach requires discovery to be enabled for lead contact lookups',
+      });
+    }
+
+    if (env.MODULES_ENABLED.includes('crm') && !env.MODULES_ENABLED.includes('tenant')) {
+      context.addIssue({
+        code: 'custom',
+        path: ['MODULES_ENABLED'],
+        message: 'crm requires tenant to be enabled for eligibility checks',
+      });
+    }
+
+    if (env.MODULES_ENABLED.includes('crm') && !env.MODULES_ENABLED.includes('discovery')) {
+      context.addIssue({
+        code: 'custom',
+        path: ['MODULES_ENABLED'],
+        message: 'crm requires discovery to be enabled for lead projections',
       });
     }
 
@@ -812,6 +836,10 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): AppCon
     },
     logging: {
       level: env.LOG_LEVEL,
+    },
+    privacy: {
+      leadRetentionMonths: env.LEAD_RETENTION_MONTHS,
+      ...(env.INTAKE_HASH_SALT === undefined ? {} : { intakeHashSalt: env.INTAKE_HASH_SALT }),
     },
     modules: {
       enabled,

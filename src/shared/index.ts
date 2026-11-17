@@ -12,6 +12,8 @@ export type { Database, DatabaseExecutor, DatabaseQueryResult } from './ports/da
 export type { DomainEvent, EventBus, EventHandler } from './ports/event-bus.js';
 export type { Logger } from './ports/logger.js';
 export type { MembershipVerifier, TenantMembershipRecord } from './ports/membership.js';
+export { noopAuditLogger } from './ports/audit.js';
+export type { AuditEntry, AuditLogger } from './ports/audit.js';
 export {
   PERMISSIONS,
   ROLE_PERMISSIONS,

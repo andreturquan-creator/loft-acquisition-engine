@@ -5,22 +5,23 @@
 A bounded context is a folder under `src/modules/<name>/`. Only its `index.ts` is public.
 Everything else is private. The composition root may import `index.ts`. The direct
 module-to-module dependencies are `billing → tenant`, `discovery → tenant`,
-`ai-engine → tenant` and `outreach → tenant` through `tenant/index.ts` (verification only),
-plus `ai-engine → discovery` (`LeadLookup` lead projection) and `outreach → discovery`
-(`LeadContactLookup` contact projection). Every other cross-context interaction must use events
-or a local projection.
+`ai-engine → tenant`, `outreach → tenant` and `crm → tenant` through `tenant/index.ts`
+(verification only), plus `ai-engine → discovery` (`LeadLookup` lead projection),
+`outreach → discovery` (`LeadContactLookup` contact projection) and `crm → discovery`
+(`CrmLeadDirectory` lead projection and campaign-spend projection). Every other cross-context
+interaction must use events or a local projection.
 
-| From \ To           |   Own module   | `shared` |                                                           Another module                                                            | `bootstrap` / `app` / `infrastructure` | Global config |     External packages     |
-| ------------------- | :------------: | :------: | :---------------------------------------------------------------------------------------------------------------------------------: | :------------------------------------: | :-----------: | :-----------------------: |
-| A module            |       ✅       |    ✅    | ✅ tenant façades (billing, discovery, ai-engine, outreach); ✅ discovery `LeadLookup` (ai-engine) / `LeadContactLookup` (outreach) |                   ❌                   |      ❌       |            ✅             |
-| `shared`            |       ❌       |    ✅    |                                                                 ❌                                                                  |                   ❌                   |      ❌       | ✅ (types/utilities only) |
-| `bootstrap` / `app` | ✅ public only |    ✅    |                                                           ✅ public only                                                            |                   ✅                   |      ✅       |            ✅             |
-| `infrastructure`    |       ❌       |    ✅    |                                                                 ❌                                                                  |                   ✅                   |      ✅       |            ✅             |
+| From \ To           |   Own module   | `shared` |                                                                            Another module                                                                            | `bootstrap` / `app` / `infrastructure` | Global config |     External packages     |
+| ------------------- | :------------: | :------: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------: | :------------------------------------: | :-----------: | :-----------------------: |
+| A module            |       ✅       |    ✅    | ✅ tenant façades (billing, discovery, ai-engine, outreach, crm); ✅ discovery `LeadLookup` (ai-engine), `LeadContactLookup` (outreach) and `CrmLeadDirectory` (crm) |                   ❌                   |      ❌       |            ✅             |
+| `shared`            |       ❌       |    ✅    |                                                                                  ❌                                                                                  |                   ❌                   |      ❌       | ✅ (types/utilities only) |
+| `bootstrap` / `app` | ✅ public only |    ✅    |                                                                            ✅ public only                                                                            |                   ✅                   |      ✅       |            ✅             |
+| `infrastructure`    |       ❌       |    ✅    |                                                                                  ❌                                                                                  |                   ✅                   |      ✅       |            ✅             |
 
 Dependency-cruiser enforces the forbidden cells in `.dependency-cruiser.cjs`:
 
 - Every module is forbidden from importing other modules, except billing, discovery,
-  ai-engine and outreach importing `tenant/index.ts`, ai-engine importing
+  ai-engine, outreach and crm importing `tenant/index.ts`, ai-engine and crm importing
   `discovery/index.ts`, and outreach importing `discovery/index.ts`. Each consumer is
   separately forbidden from deep-importing the producer's internals.
 - Modules cannot import the composition root, concrete infrastructure, or the global config
@@ -72,11 +73,14 @@ Do not export entities, repositories, ORM models, or tables from `index.ts`. The
 verification DTO/service types, the billing entitlement contract and discovery's `LeadLookup`
 projection are deliberately narrow exceptions. `LeadContactLookup` is a second, explicitly
 PII-bearing exception used only by outreach: it is a tenant-scoped read path for the address a
-message must reach, and it is exposed on the module instance, never over HTTP. Billing,
-discovery, ai-engine and outreach import only `tenant/index.ts` for tenant verification;
-ai-engine imports `discovery/index.ts` for its PII-free lead lookup, and outreach imports
-`discovery/index.ts` for contact details. No other module-to-module import is allowed. Every
-other cross-context need is an event or a local projection.
+message must reach, and it is exposed on the module instance, never over HTTP. `CrmLeadDirectory`
+is the third: the CRM needs contact details plus qualification inputs to render a pipeline and a
+deal, so it is exposed on the discovery module instance with a contact-bearing projection, never
+over discovery's HTTP surface. Billing, discovery, ai-engine, outreach and crm import only
+`tenant/index.ts` for tenant verification; ai-engine and crm import `discovery/index.ts` for their
+lead projections, and outreach imports `discovery/index.ts` for contact details. No other
+module-to-module import is allowed. Every other cross-context need is an event or a local
+projection.
 
 Billing's, discovery's and ai-engine's factories take a second argument:
 
@@ -105,6 +109,12 @@ createOutreachModule(context, {
   senderName: config.integrations.outreach.senderName,
   quietHours: config.integrations.outreach.quietHours,
   dailyLimit: config.integrations.outreach.dailyLimit,
+});
+
+createCrmModule(context, {
+  tenantVerification: tenantModule, // public verification contract
+  leadDirectory: discoveryModule, // public CrmLeadDirectory projection
+  campaignPerformance: discoveryModule, // public campaign-spend projection
 });
 ```
 

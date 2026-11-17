@@ -100,6 +100,7 @@ function createLeadRecord(): LeadIngestionRecord {
 
 function leadRow(lead: Lead): Record<string, unknown> {
   const snapshot = lead.toSnapshot();
+  const intake = snapshot.intake;
 
   return {
     id: snapshot.id,
@@ -109,12 +110,33 @@ function leadRow(lead: Lead): Record<string, unknown> {
     external_lead_id: snapshot.externalLeadId,
     form_id: snapshot.formId,
     campaign_id: snapshot.campaignId,
+    campaign_key: intake.attribution.campaignKey,
     ad_id: snapshot.adId,
     full_name: snapshot.fullName,
     email: snapshot.email,
     phone: snapshot.phone,
     postcode: snapshot.postcode,
     property_type: snapshot.propertyType,
+    loft_type: intake.loftType,
+    timeline: intake.timeline,
+    budget_cents: intake.budgetCents,
+    bedrooms: intake.bedrooms,
+    suitability: intake.suitability,
+    consent_given: intake.consent.given,
+    consent_at: intake.consent.at,
+    consent_version: intake.consent.version,
+    consent_source: intake.consent.source,
+    marketing_opt_in: intake.consent.marketingOptIn,
+    utm_source: intake.attribution.utmSource,
+    utm_medium: intake.attribution.utmMedium,
+    utm_campaign: intake.attribution.utmCampaign,
+    utm_term: intake.attribution.utmTerm,
+    utm_content: intake.attribution.utmContent,
+    landing_page: intake.attribution.landingPage,
+    referrer: intake.attribution.referrer,
+    ip_hash: intake.ipHash,
+    retention_expires_at: intake.retentionExpiresAt,
+    redacted_at: snapshot.redactedAt,
     message: snapshot.message,
     status: snapshot.status,
     warmth: snapshot.warmth,

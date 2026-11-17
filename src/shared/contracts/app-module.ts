@@ -3,6 +3,7 @@ import type { Database } from '../ports/database.js';
 import type { EventBus } from '../ports/event-bus.js';
 import type { Logger } from '../ports/logger.js';
 import type { RequestAuthorizationGuards } from '../auth/guards.js';
+import type { AuditLogger } from '../ports/audit.js';
 import type { Router } from 'express';
 
 export type HealthStatus = 'up' | 'degraded' | 'down';
@@ -36,6 +37,11 @@ export interface ModuleContext {
    * injects the real guards.
    */
   readonly guards?: RequestAuthorizationGuards;
+  /**
+   * Append-only audit seam. Optional so isolated module tests can construct a
+   * context without persistence; application assembly always injects it.
+   */
+  readonly audit?: AuditLogger;
 }
 
 export type ModuleFactory = (context: ModuleContext) => AppModule;

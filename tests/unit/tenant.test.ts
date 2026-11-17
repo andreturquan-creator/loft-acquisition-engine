@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { TenantRepository } from '../../src/modules/tenant/application/ports/tenant-repository.js';
+import type {
+  MemberRecord,
+  NewMember,
+  ProvisionOwner,
+  TenantRepository,
+} from '../../src/modules/tenant/application/ports/tenant-repository.js';
 import { DefaultTenantService } from '../../src/modules/tenant/application/tenant-service.js';
 import { Tenant } from '../../src/modules/tenant/domain/tenant.js';
 import { TenantModule } from '../../src/modules/tenant/index.js';
@@ -33,6 +38,32 @@ class InMemoryTenantRepository implements TenantRepository {
   update(tenant: Tenant): Promise<Tenant> {
     this.tenants.set(tenant.id, tenant);
     return Promise.resolve(tenant);
+  }
+
+  list(limit: number): Promise<readonly Tenant[]> {
+    return Promise.resolve([...this.tenants.values()].slice(0, limit));
+  }
+
+  provisionClientAccount(tenant: Tenant, owner: ProvisionOwner): Promise<MemberRecord> {
+    this.tenants.set(tenant.id, tenant);
+    return Promise.resolve({
+      userId: owner.id,
+      email: owner.email,
+      displayName: owner.displayName,
+      role: 'owner',
+      userStatus: 'active',
+    });
+  }
+
+  addMember(tenantId: string, member: NewMember): Promise<MemberRecord> {
+    this.tenants.get(tenantId);
+    return Promise.resolve({
+      userId: member.id,
+      email: member.email,
+      displayName: member.displayName,
+      role: member.role,
+      userStatus: 'active',
+    });
   }
 
   all(): readonly Tenant[] {

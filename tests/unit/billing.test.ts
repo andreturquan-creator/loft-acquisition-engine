@@ -513,6 +513,7 @@ describe('module registry', () => {
       'discovery',
       'ai-engine',
       'outreach',
+      'crm',
     ]);
     expect(() => createModules(context, ['billing'])).toThrow(/requires the tenant module/);
   });

@@ -6,13 +6,20 @@ import type {
   ModuleHealth,
   RequestAuthorizationGuards,
 } from '../../shared/index.js';
-import type { TenantVerificationService } from '../tenant/index.js';
+import type { TenantDirectory, TenantVerificationService } from '../tenant/index.js';
+import type {
+  CampaignPerformanceLookup,
+  CampaignPerformanceSnapshot,
+} from './application/campaign-performance.js';
+import type { CrmLeadDirectory, CrmLeadSummary } from './application/crm-lead-directory.js';
 import type { FacebookMarketingGateway } from './application/ports/facebook-gateway.js';
 import { DefaultDiscoveryService, type DiscoveryService } from './application/discovery-service.js';
 import type { LeadContact, LeadContactLookup } from './application/lead-contact-lookup.js';
 import type { LeadLookup, LeadLookupResult } from './application/lead-lookup.js';
 import { AesGcmTokenCipher } from './infrastructure/aes-gcm-token-cipher.js';
 import { FacebookMarketingAdapter } from './infrastructure/facebook-marketing-adapter.js';
+import { PostgresCampaignPerformance } from './infrastructure/postgres-campaign-performance.js';
+import { PostgresCrmLeadDirectory } from './infrastructure/postgres-crm-lead-directory.js';
 import { PostgresDiscoveryRepository } from './infrastructure/postgres-discovery-repository.js';
 import { PostgresLeadContactLookup } from './infrastructure/postgres-lead-contact-lookup.js';
 import { PostgresLeadLookup } from './infrastructure/postgres-lead-lookup.js';
@@ -52,12 +59,27 @@ export interface DiscoveryModuleOptions {
    * network calls.
    */
   readonly facebookGateway?: FacebookMarketingGateway;
+  /**
+   * Slug resolver for the public homeowner form. When absent the intake
+   * endpoint fails closed with 503 rather than guessing a tenant.
+   */
+  readonly tenantDirectory?: TenantDirectory;
+  /** First-party enquiry retention period. Defaults to 24 months. */
+  readonly retentionMonths?: number;
+  /**
+   * Optional pepper for pseudonymising the enquiry IP. Without it no IP is
+   * stored at all.
+   */
+  readonly intakeHashSalt?: string;
+  /** Deterministic clock for tests. */
+  readonly now?: () => Date;
 }
 
 /**
  * Discovery bounded context.
  *
- * Owns: Facebook ad account connections, campaign metrics cache and lead intake.
+ * Owns: Facebook ad account connections, campaign metrics cache, first-party
+ * marketing campaigns and lead intake.
  * Owns schema: discovery.*
  * Public surface: `src/modules/discovery/index.ts`.
  *
@@ -65,7 +87,9 @@ export interface DiscoveryModuleOptions {
  * but no query or network call happens until a request or lifecycle hook needs
  * it.
  */
-export class DiscoveryModule implements AppModule, LeadLookup, LeadContactLookup {
+export class DiscoveryModule
+  implements AppModule, LeadLookup, LeadContactLookup, CrmLeadDirectory, CampaignPerformanceLookup
+{
   readonly name = MODULE_NAME;
   readonly mountPath = MOUNT_PATH;
   readonly router: Router;
@@ -75,6 +99,9 @@ export class DiscoveryModule implements AppModule, LeadLookup, LeadContactLookup
   private readonly guards: RequestAuthorizationGuards | undefined;
   private readonly leadLookup: LeadLookup;
   private readonly leadContactLookup: LeadContactLookup;
+  private readonly crmLeadDirectory: CrmLeadDirectory;
+  private readonly campaignPerformance: CampaignPerformanceLookup;
+  private readonly intakeHashSalt: string | undefined;
   private readonly providerConfigured: boolean;
   private readonly webhookConfigured: boolean;
   private readonly vaultConfigured: boolean;
@@ -84,6 +111,7 @@ export class DiscoveryModule implements AppModule, LeadLookup, LeadContactLookup
   constructor(context: ModuleContext, options: DiscoveryModuleOptions) {
     this.logger = context.logger;
     this.guards = context.guards;
+    this.intakeHashSalt = options.intakeHashSalt;
 
     const cipher = AesGcmTokenCipher.fromBase64Key(options.facebook.tokenEncryptionKey);
     const gateway =
@@ -110,9 +138,21 @@ export class DiscoveryModule implements AppModule, LeadLookup, LeadContactLookup
       options.tenantVerification,
       context.eventBus,
       context.logger,
+      {
+        ...(options.tenantDirectory === undefined
+          ? {}
+          : { tenantDirectory: options.tenantDirectory }),
+        ...(context.audit === undefined ? {} : { audit: context.audit }),
+        ...(options.retentionMonths === undefined
+          ? {}
+          : { retentionMonths: options.retentionMonths }),
+        ...(options.now === undefined ? {} : { now: options.now }),
+      },
     );
     this.leadLookup = new PostgresLeadLookup(context.database);
     this.leadContactLookup = new PostgresLeadContactLookup(context.database);
+    this.crmLeadDirectory = new PostgresCrmLeadDirectory(context.database);
+    this.campaignPerformance = new PostgresCampaignPerformance(context.database);
     this.router = this.register();
   }
 
@@ -134,12 +174,28 @@ export class DiscoveryModule implements AppModule, LeadLookup, LeadContactLookup
     return this.leadContactLookup.findLeadContact(tenantId, leadId);
   }
 
+  /** Lead projection for the CRM context (contact details plus qualification). */
+  listCrmLeads(tenantId: string, limit: number): Promise<readonly CrmLeadSummary[]> {
+    return this.crmLeadDirectory.listCrmLeads(tenantId, limit);
+  }
+
+  findCrmLead(tenantId: string, leadId: string): Promise<CrmLeadSummary | undefined> {
+    return this.crmLeadDirectory.findCrmLead(tenantId, leadId);
+  }
+
+  /** Campaign spend projection for the acquisition dashboard. */
+  getPerformance(tenantId: string): Promise<CampaignPerformanceSnapshot> {
+    return this.campaignPerformance.getPerformance(tenantId);
+  }
+
   /**
    * Builds and memoizes the HTTP surface so pre-mounting and the `AppModule`
    * contract cannot register duplicate routes.
    */
   register(): Router {
-    this.registration ??= createDiscoveryRouter(this.service, this.guards);
+    this.registration ??= createDiscoveryRouter(this.service, this.guards, {
+      ...(this.intakeHashSalt === undefined ? {} : { intakeHashSalt: this.intakeHashSalt }),
+    });
     return this.registration;
   }
 

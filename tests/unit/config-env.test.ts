@@ -31,6 +31,7 @@ describe('loadConfig', () => {
       'discovery',
       'ai-engine',
       'outreach',
+      'crm',
     ]);
     expect(config.integrations.deepseek.apiKey).toBeUndefined();
     expect(config.integrations.stripe.secretKey).toBeUndefined();

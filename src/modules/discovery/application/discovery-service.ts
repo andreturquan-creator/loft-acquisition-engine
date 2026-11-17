@@ -2,23 +2,36 @@ import { randomUUID } from 'node:crypto';
 import {
   AppError,
   isAppError,
+  type AuditLogger,
   type DomainEvent,
   type EventBus,
   type Logger,
 } from '../../../shared/index.js';
-import type { TenantVerification, TenantVerificationService } from '../../tenant/index.js';
+import type {
+  TenantDirectory,
+  TenantVerification,
+  TenantVerificationService,
+} from '../../tenant/index.js';
 import {
   AdAccountConnection,
   type AdAccountProvider,
   type AdAccountStatus,
 } from '../domain/ad-account-connection.js';
 import { CampaignMetrics, type CampaignStatus } from '../domain/campaign-metrics.js';
+import { MarketingCampaign } from '../domain/campaign.js';
 import { isUuid } from '../domain/identifiers.js';
-import { Lead, type LeadSource, type LeadStatus, type LeadWarmth } from '../domain/lead.js';
+import {
+  Lead,
+  type LeadSource,
+  type LeadStatus,
+  type LeadTimeline,
+  type LeadWarmth,
+  type LoftType,
+  type SuitabilityStatus,
+} from '../domain/lead.js';
 import type { DiscoveryRepository, LeadIngestionRecord } from './ports/discovery-repository.js';
 import type {
   FacebookLeadNotification,
-  FacebookLeadSubmission,
   FacebookMarketingGateway,
   FacebookWebhookChallengeInput,
 } from './ports/facebook-gateway.js';
@@ -63,18 +76,125 @@ export interface LeadSummary {
   readonly externalLeadId: string;
   readonly formId: string | null;
   readonly campaignId: string | null;
+  readonly campaignKey: string | null;
   readonly adId: string | null;
   readonly fullName: string | null;
   readonly email: string | null;
   readonly phone: string | null;
   readonly postcode: string | null;
   readonly propertyType: string | null;
+  readonly loftType: LoftType | null;
+  readonly timeline: LeadTimeline | null;
+  readonly budgetCents: number | null;
+  readonly bedrooms: number | null;
+  readonly suitability: SuitabilityStatus;
+  readonly consentGiven: boolean;
+  readonly marketingOptIn: boolean;
+  readonly utmSource: string | null;
+  readonly utmCampaign: string | null;
+  readonly landingPage: string | null;
   readonly message: string | null;
   readonly status: LeadStatus;
   readonly warmth: LeadWarmth;
+  readonly retentionExpiresAt: Date | null;
+  readonly redactedAt: Date | null;
   readonly capturedAt: Date;
   readonly createdAt: Date;
   readonly updatedAt: Date;
+}
+
+export interface MarketingCampaignSummary {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly name: string;
+  readonly channel: string;
+  readonly publicKey: string;
+  readonly externalCampaignId: string | null;
+  readonly utmSource: string | null;
+  readonly utmMedium: string | null;
+  readonly utmCampaign: string | null;
+  readonly landingPage: string | null;
+  readonly status: string;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+}
+
+export interface CreateMarketingCampaignRequest {
+  readonly name: string;
+  readonly channel?: string;
+  readonly publicKey: string;
+  readonly externalCampaignId?: string | null;
+  readonly utmSource?: string | null;
+  readonly utmMedium?: string | null;
+  readonly utmCampaign?: string | null;
+  readonly landingPage?: string | null;
+}
+
+/**
+ * Public form bootstrap view. It carries no internal ids, no contact data and
+ * no spend: a landing page only needs to render the client's name and the
+ * campaign it is attributing to.
+ */
+export interface PublicCampaignView {
+  readonly tenant: { readonly slug: string; readonly name: string };
+  readonly campaign: {
+    readonly key: string;
+    readonly name: string;
+    readonly channel: string;
+  } | null;
+}
+
+export interface FirstPartyLeadInput {
+  readonly tenantSlug: string;
+  readonly campaignKey?: string | null;
+  readonly formKey?: string | null;
+  readonly fullName?: string | null;
+  readonly email?: string | null;
+  readonly phone?: string | null;
+  readonly postcode?: string | null;
+  readonly propertyType?: string | null;
+  readonly loftType?: string | null;
+  readonly bedrooms?: number | null;
+  readonly timeline?: string | null;
+  readonly budgetCents?: number | null;
+  readonly message?: string | null;
+  readonly consent: boolean;
+  readonly consentVersion: string;
+  readonly marketingOptIn?: boolean;
+  readonly utm?: {
+    readonly source?: string | undefined;
+    readonly medium?: string | undefined;
+    readonly campaign?: string | undefined;
+    readonly term?: string | undefined;
+    readonly content?: string | undefined;
+  };
+  readonly landingPage?: string | null;
+  readonly referrer?: string | null;
+  /** Anti-bot field: a real browser leaves it empty. */
+  readonly honeypot?: string | null;
+  readonly idempotencyKey?: string | null;
+  readonly ipHash?: string | null;
+  readonly userAgent?: string | null;
+}
+
+export interface FirstPartyLeadResult {
+  readonly leadId: string;
+  readonly reference: string;
+  readonly tenantId: string;
+  readonly campaignKey: string | null;
+  readonly replayed: boolean;
+}
+
+export interface DiscoveryIntakeOptions {
+  /**
+   * Slug resolver for the public form. Without it the intake endpoint fails
+   * closed with 503 rather than guessing a tenant.
+   */
+  readonly tenantDirectory?: TenantDirectory;
+  readonly audit?: AuditLogger;
+  /** How long a first-party enquiry is retained before redaction. */
+  readonly retentionMonths?: number;
+  readonly now?: () => Date;
 }
 
 export interface ConnectAdAccountRequest {
@@ -115,12 +235,15 @@ export interface LeadCapturedEventPayload {
   readonly adAccountId: string | null;
   readonly formId: string | null;
   readonly campaignId: string | null;
+  readonly campaignKey: string | null;
   readonly adId: string | null;
   readonly fullName: string | null;
   readonly email: string | null;
   readonly phone: string | null;
   readonly postcode: string | null;
   readonly propertyType: string | null;
+  readonly loftType: string | null;
+  readonly suitability: string;
   readonly message: string | null;
   /**
    * Capture-time scoring evidence. It is carried in the event (the durable
@@ -140,6 +263,8 @@ export const DISCOVERY_EVENT_TYPES = {
   campaignsSynced: 'discovery.campaigns.synced',
   campaignBudgetUpdated: 'discovery.campaign.budget_updated',
   leadCaptured: 'discovery.lead.captured',
+  leadErased: 'discovery.lead.erased',
+  marketingCampaignCreated: 'discovery.marketing_campaign.created',
 } as const;
 
 export type DiscoveryEventType = (typeof DISCOVERY_EVENT_TYPES)[keyof typeof DISCOVERY_EVENT_TYPES];
@@ -158,6 +283,22 @@ export interface DiscoveryService {
   ingestLeadWebhook(payload: Buffer, signature: string | undefined): Promise<LeadIngestionResult>;
   listLeads(tenantId: string, limit?: number): Promise<readonly LeadSummary[]>;
   verifyWebhookChallenge(input: FacebookWebhookChallengeInput): string;
+
+  createMarketingCampaign(
+    tenantId: string,
+    input: CreateMarketingCampaignRequest,
+  ): Promise<MarketingCampaignSummary>;
+  listMarketingCampaigns(
+    tenantId: string,
+    limit?: number,
+  ): Promise<readonly MarketingCampaignSummary[]>;
+  resolvePublicCampaign(tenantSlug: string, campaignKey?: string): Promise<PublicCampaignView>;
+  resolvePublicClient(
+    tenantSlug: string,
+  ): Promise<{ readonly slug: string; readonly name: string }>;
+  captureFirstPartyLead(input: FirstPartyLeadInput): Promise<FirstPartyLeadResult>;
+  eraseLead(tenantId: string, leadId: string): Promise<LeadSummary>;
+  purgeExpiredLeads(tenantId: string): Promise<number>;
 }
 
 const MAX_LIST_LIMIT = 100;
@@ -200,6 +341,7 @@ function toCampaignSummary(campaign: CampaignMetrics): CampaignSummary {
 }
 
 function toLeadSummary(lead: Lead): LeadSummary {
+  const intake = lead.intake;
   return {
     id: lead.id,
     tenantId: lead.tenantId,
@@ -208,24 +350,55 @@ function toLeadSummary(lead: Lead): LeadSummary {
     externalLeadId: lead.externalLeadId,
     formId: lead.formId,
     campaignId: lead.campaignId,
+    campaignKey: intake.attribution.campaignKey,
     adId: lead.adId,
     fullName: lead.fullName,
     email: lead.email,
     phone: lead.phone,
     postcode: lead.postcode,
     propertyType: lead.propertyType,
+    loftType: intake.loftType,
+    timeline: intake.timeline,
+    budgetCents: intake.budgetCents,
+    bedrooms: intake.bedrooms,
+    suitability: intake.suitability,
+    consentGiven: intake.consent.given,
+    marketingOptIn: intake.consent.marketingOptIn,
+    utmSource: intake.attribution.utmSource,
+    utmCampaign: intake.attribution.utmCampaign,
+    landingPage: intake.attribution.landingPage,
     message: lead.message,
     status: lead.status,
     warmth: lead.warmth,
+    retentionExpiresAt: intake.retentionExpiresAt,
+    redactedAt: lead.redactedAt,
     capturedAt: lead.capturedAt,
     createdAt: lead.createdAt,
     updatedAt: lead.updatedAt,
   };
 }
 
+function toMarketingCampaignSummary(campaign: MarketingCampaign): MarketingCampaignSummary {
+  return {
+    id: campaign.id,
+    tenantId: campaign.tenantId,
+    name: campaign.name,
+    channel: campaign.channel,
+    publicKey: campaign.publicKey,
+    externalCampaignId: campaign.externalCampaignId,
+    utmSource: campaign.utmSource,
+    utmMedium: campaign.utmMedium,
+    utmCampaign: campaign.utmCampaign,
+    landingPage: campaign.landingPage,
+    status: campaign.status,
+    createdAt: campaign.createdAt,
+    updatedAt: campaign.updatedAt,
+  };
+}
+
 function leadCapturedPayload(
   lead: Lead,
-  submission: FacebookLeadSubmission,
+  scoring: { readonly timeline: string | null; readonly budgetCents: number | null },
 ): LeadCapturedEventPayload {
   return {
     leadId: lead.id,
@@ -235,15 +408,18 @@ function leadCapturedPayload(
     adAccountId: lead.adAccountId,
     formId: lead.formId,
     campaignId: lead.campaignId,
+    campaignKey: lead.intake.attribution.campaignKey,
     adId: lead.adId,
     fullName: lead.fullName,
     email: lead.email,
     phone: lead.phone,
     postcode: lead.postcode,
     propertyType: lead.propertyType,
+    loftType: lead.intake.loftType,
+    suitability: lead.intake.suitability,
     message: lead.message,
-    timeline: submission.timeline ?? null,
-    budgetCents: submission.budgetCents ?? null,
+    timeline: scoring.timeline,
+    budgetCents: scoring.budgetCents,
     status: lead.status,
     warmth: lead.warmth,
     capturedAt: lead.capturedAt.toISOString(),
@@ -268,6 +444,29 @@ function requireText(value: string, field: string, maxLength: number): string {
   const normalized = value.trim();
   if (normalized.length === 0 || normalized.length > maxLength) {
     throw new AppError(`${field} must be between 1 and ${maxLength} characters`, {
+      statusCode: 400,
+      code: 'INVALID_DISCOVERY_INPUT',
+      details: { field },
+    });
+  }
+  return normalized;
+}
+
+function optionalText(
+  value: string | null | undefined,
+  field: string,
+  maxLength: number,
+): string | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+
+  const normalized = value.trim();
+  if (normalized.length === 0) {
+    return null;
+  }
+  if (normalized.length > maxLength) {
+    throw new AppError(`${field} must be at most ${maxLength} characters`, {
       statusCode: 400,
       code: 'INVALID_DISCOVERY_INPUT',
       details: { field },
@@ -349,6 +548,7 @@ export class DefaultDiscoveryService implements DiscoveryService {
     private readonly tenantVerification: TenantVerificationService,
     private readonly eventBus: EventBus,
     private readonly logger: Logger,
+    private readonly intakeOptions: DiscoveryIntakeOptions = {},
   ) {}
 
   async connectAdAccount(
@@ -649,6 +849,318 @@ export class DefaultDiscoveryService implements DiscoveryService {
     return leads.map(toLeadSummary);
   }
 
+  async createMarketingCampaign(
+    tenantId: string,
+    input: CreateMarketingCampaignRequest,
+  ): Promise<MarketingCampaignSummary> {
+    await this.requireActiveTenant(tenantId);
+
+    const campaign = MarketingCampaign.create({
+      id: randomUUID(),
+      tenantId,
+      name: input.name,
+      publicKey: input.publicKey,
+      ...(input.channel === undefined ? {} : { channel: input.channel }),
+      externalCampaignId: input.externalCampaignId ?? null,
+      utmSource: input.utmSource ?? null,
+      utmMedium: input.utmMedium ?? null,
+      utmCampaign: input.utmCampaign ?? null,
+      landingPage: input.landingPage ?? null,
+      now: this.now(),
+    });
+
+    const saved = await this.repository.saveMarketingCampaign(campaign);
+    await this.publish(DISCOVERY_EVENT_TYPES.marketingCampaignCreated, tenantId, {
+      tenantId,
+      campaignId: saved.id,
+      publicKey: saved.publicKey,
+      channel: saved.channel,
+    });
+    await this.intakeOptions.audit?.record({
+      tenantId,
+      actorUserId: null,
+      action: DISCOVERY_EVENT_TYPES.marketingCampaignCreated,
+      resourceType: 'marketing_campaign',
+      resourceId: saved.id,
+      metadata: { publicKey: saved.publicKey, channel: saved.channel },
+      occurredAt: this.now(),
+    });
+    this.logger.info(
+      { tenantId, campaignId: saved.id, publicKey: saved.publicKey },
+      'marketing campaign created',
+    );
+
+    return toMarketingCampaignSummary(saved);
+  }
+
+  async listMarketingCampaigns(
+    tenantId: string,
+    limit?: number,
+  ): Promise<readonly MarketingCampaignSummary[]> {
+    await this.requireTenant(tenantId);
+    const campaigns = await this.repository.listMarketingCampaigns(tenantId, normalizeLimit(limit));
+    return campaigns.map(toMarketingCampaignSummary);
+  }
+
+  async resolvePublicCampaign(
+    tenantSlug: string,
+    campaignKey?: string,
+  ): Promise<PublicCampaignView> {
+    const tenant = await this.requireActiveTenantBySlug(tenantSlug);
+    const key = optionalText(campaignKey, 'campaignKey', 100);
+
+    if (key === null) {
+      return { tenant: { slug: tenant.slug, name: tenant.name }, campaign: null };
+    }
+
+    const campaign = await this.repository.findMarketingCampaignByPublicKey(tenant.tenantId, key);
+    return {
+      tenant: { slug: tenant.slug, name: tenant.name },
+      campaign: !campaign?.isActive()
+        ? null
+        : { key: campaign.publicKey, name: campaign.name, channel: campaign.channel },
+    };
+  }
+
+  /** Public, minimal client identity for white-labelling the enquiry form. */
+  async resolvePublicClient(
+    tenantSlug: string,
+  ): Promise<{ readonly slug: string; readonly name: string }> {
+    const tenant = await this.requireActiveTenantBySlug(tenantSlug);
+    return { slug: tenant.slug, name: tenant.name };
+  }
+
+  /**
+   * Public, tenant-addressed homeowner enquiry.
+   *
+   * The homeowner is not authenticated and never sees another tenant's data:
+   * the tenant is resolved from the marketing slug, the campaign from its
+   * public key, and the lead is written with the resolved tenant id. Consent is
+   * mandatory and recorded with its version. The scoring event is written in
+   * the same transaction, so qualification happens asynchronously and cannot
+   * fail the submission.
+   */
+  async captureFirstPartyLead(input: FirstPartyLeadInput): Promise<FirstPartyLeadResult> {
+    if (typeof input.honeypot === 'string' && input.honeypot.trim().length > 0) {
+      throw new AppError('The enquiry could not be accepted', {
+        statusCode: 400,
+        code: 'ENQUIRY_REJECTED',
+      });
+    }
+
+    if (input.consent !== true) {
+      throw new AppError('Consent is required before an enquiry can be stored', {
+        statusCode: 400,
+        code: 'CONSENT_REQUIRED',
+        details: { field: 'consent' },
+      });
+    }
+
+    const tenant = await this.requireActiveTenantBySlug(input.tenantSlug);
+    const now = this.now();
+    const consentVersion = requireText(input.consentVersion, 'consentVersion', 40);
+    const campaignKey = optionalText(input.campaignKey, 'campaignKey', 100);
+    const campaign =
+      campaignKey === null
+        ? undefined
+        : await this.requireActiveCampaign(tenant.tenantId, campaignKey);
+
+    const idempotencyKey = optionalText(input.idempotencyKey, 'idempotencyKey', 255);
+    if (idempotencyKey !== null) {
+      const existing = await this.repository.findLeadByExternalId(
+        tenant.tenantId,
+        'website',
+        idempotencyKey,
+      );
+      if (existing !== undefined) {
+        return {
+          leadId: existing.id,
+          reference: existing.externalLeadId,
+          tenantId: tenant.tenantId,
+          campaignKey: existing.intake.attribution.campaignKey,
+          replayed: true,
+        };
+      }
+    }
+
+    const externalLeadId = idempotencyKey ?? `web-${randomUUID()}`;
+    const lead = Lead.capture({
+      id: randomUUID(),
+      tenantId: tenant.tenantId,
+      source: 'website',
+      externalLeadId,
+      contact: {
+        fullName: input.fullName ?? null,
+        email: input.email ?? null,
+        phone: input.phone ?? null,
+        postcode: input.postcode ?? null,
+      },
+      form: {
+        formId: input.formKey ?? null,
+        campaignId: campaign?.externalCampaignId ?? null,
+        propertyType: input.propertyType ?? null,
+        message: input.message ?? null,
+      },
+      intake: {
+        loftType: input.loftType ?? null,
+        timeline: input.timeline ?? null,
+        budgetCents: input.budgetCents ?? null,
+        bedrooms: input.bedrooms ?? null,
+        suitability: 'unassessed',
+        consent: {
+          given: true,
+          at: now,
+          version: consentVersion,
+          source: 'website_enquiry_form',
+          marketingOptIn: input.marketingOptIn === true,
+        },
+        attribution: {
+          campaignKey: campaign?.publicKey ?? null,
+          utmSource: input.utm?.source ?? campaign?.utmSource ?? null,
+          utmMedium: input.utm?.medium ?? campaign?.utmMedium ?? null,
+          utmCampaign: input.utm?.campaign ?? campaign?.utmCampaign ?? null,
+          utmTerm: input.utm?.term ?? null,
+          utmContent: input.utm?.content ?? null,
+          landingPage: input.landingPage ?? campaign?.landingPage ?? null,
+          referrer: input.referrer ?? null,
+        },
+        retentionExpiresAt: this.retentionExpiry(now),
+        ipHash: input.ipHash ?? null,
+      },
+      rawPayload: {
+        formKey: input.formKey ?? null,
+        campaignKey: campaign?.publicKey ?? null,
+        userAgent: typeof input.userAgent === 'string' ? input.userAgent.slice(0, 300) : null,
+      },
+      capturedAt: now,
+      now,
+    });
+
+    const outcome = await this.repository.saveLeadWithOutbox({
+      lead,
+      outbox: {
+        eventType: DISCOVERY_EVENT_TYPES.leadCaptured,
+        payload: leadCapturedPayload(lead, {
+          timeline: lead.intake.timeline,
+          budgetCents: lead.intake.budgetCents,
+        }),
+        occurredAt: now,
+      },
+    });
+
+    if (outcome.status === 'duplicate') {
+      const existing = await this.repository.findLeadByExternalId(
+        tenant.tenantId,
+        'website',
+        externalLeadId,
+      );
+      if (existing === undefined) {
+        throw new AppError('The enquiry conflicted with a concurrent submission', {
+          statusCode: 409,
+          code: 'ENQUIRY_CONFLICT',
+        });
+      }
+      return {
+        leadId: existing.id,
+        reference: existing.externalLeadId,
+        tenantId: tenant.tenantId,
+        campaignKey: existing.intake.attribution.campaignKey,
+        replayed: true,
+      };
+    }
+
+    await this.intakeOptions.audit?.record({
+      tenantId: tenant.tenantId,
+      actorUserId: null,
+      action: 'discovery.lead.captured',
+      resourceType: 'lead',
+      resourceId: lead.id,
+      metadata: {
+        source: lead.source,
+        campaignKey: lead.intake.attribution.campaignKey,
+        consentVersion,
+      },
+      occurredAt: now,
+    });
+    this.logger.info(
+      {
+        tenantId: tenant.tenantId,
+        leadId: lead.id,
+        campaignKey: lead.intake.attribution.campaignKey,
+        source: lead.source,
+      },
+      'first-party lead captured',
+    );
+
+    return {
+      leadId: lead.id,
+      reference: lead.externalLeadId,
+      tenantId: tenant.tenantId,
+      campaignKey: lead.intake.attribution.campaignKey,
+      replayed: false,
+    };
+  }
+
+  /**
+   * Erasure control. Removes direct identifiers and archives the lead while
+   * keeping non-personal funnel history intact.
+   */
+  async eraseLead(tenantId: string, leadId: string): Promise<LeadSummary> {
+    await this.requireTenant(tenantId);
+    if (!isUuid(leadId)) {
+      throw new AppError('Lead id must be a UUID', {
+        statusCode: 400,
+        code: 'INVALID_LEAD_ID',
+        details: { field: 'leadId' },
+      });
+    }
+
+    const lead = await this.repository.findLeadById(tenantId, leadId);
+    if (lead === undefined) {
+      throw new AppError('Lead not found', { statusCode: 404, code: 'LEAD_NOT_FOUND' });
+    }
+
+    const now = this.now();
+    const redacted = await this.repository.updateLead(lead.redact(now));
+    await this.intakeOptions.audit?.record({
+      tenantId,
+      actorUserId: null,
+      action: 'discovery.lead.erased',
+      resourceType: 'lead',
+      resourceId: leadId,
+      metadata: { source: lead.source, campaignKey: lead.intake.attribution.campaignKey },
+      occurredAt: now,
+    });
+    this.logger.info({ tenantId, leadId }, 'lead erased at the data subject’s request');
+
+    return toLeadSummary(redacted);
+  }
+
+  /**
+   * Retention control: redacts every lead whose retention date has passed.
+   * Returns the number of records anonymised.
+   */
+  async purgeExpiredLeads(tenantId: string): Promise<number> {
+    await this.requireActiveTenant(tenantId);
+    const now = this.now();
+    const redacted = await this.repository.redactExpiredLeads(tenantId, now);
+
+    if (redacted > 0) {
+      await this.intakeOptions.audit?.record({
+        tenantId,
+        actorUserId: null,
+        action: 'discovery.leads.retention_purged',
+        resourceType: 'lead_batch',
+        resourceId: tenantId,
+        metadata: { redacted },
+        occurredAt: now,
+      });
+      this.logger.info({ tenantId, redacted }, 'expired leads redacted');
+    }
+
+    return redacted;
+  }
+
   verifyWebhookChallenge(input: FacebookWebhookChallengeInput): string {
     return this.gateway.verifySubscriptionChallenge(input);
   }
@@ -749,7 +1261,10 @@ export class DefaultDiscoveryService implements DiscoveryService {
       lead,
       outbox: {
         eventType: DISCOVERY_EVENT_TYPES.leadCaptured,
-        payload: leadCapturedPayload(lead, submission),
+        payload: leadCapturedPayload(lead, {
+          timeline: submission.timeline ?? null,
+          budgetCents: submission.budgetCents ?? null,
+        }),
         occurredAt: now,
       },
     };
@@ -770,6 +1285,67 @@ export class DefaultDiscoveryService implements DiscoveryService {
     );
 
     return 'ingested';
+  }
+
+  private now(): Date {
+    return this.intakeOptions.now?.() ?? new Date();
+  }
+
+  private retentionExpiry(now: Date): Date {
+    const months = this.intakeOptions.retentionMonths ?? 24;
+    const expiry = new Date(now.getTime());
+    expiry.setUTCMonth(expiry.getUTCMonth() + months);
+    return expiry;
+  }
+
+  private async requireActiveTenantBySlug(slug: string) {
+    const directory = this.intakeOptions.tenantDirectory;
+    if (directory === undefined) {
+      throw new AppError('Public lead intake is not configured', {
+        statusCode: 503,
+        code: 'INTAKE_UNAVAILABLE',
+      });
+    }
+
+    const normalized = slug.trim().toLowerCase();
+    if (normalized.length === 0 || normalized.length > 63) {
+      throw new AppError('A client slug is required', {
+        statusCode: 400,
+        code: 'INVALID_TENANT_SLUG',
+        details: { field: 'tenant' },
+      });
+    }
+
+    const tenant = await directory.resolveBySlug(normalized);
+    if (tenant === undefined) {
+      throw new AppError('Client not found', { statusCode: 404, code: 'TENANT_NOT_FOUND' });
+    }
+    if (tenant.status !== 'active') {
+      throw new AppError('This client is not currently accepting enquiries', {
+        statusCode: 409,
+        code: 'TENANT_NOT_ACTIVE',
+      });
+    }
+
+    return tenant;
+  }
+
+  private async requireActiveCampaign(tenantId: string, publicKey: string) {
+    const campaign = await this.repository.findMarketingCampaignByPublicKey(tenantId, publicKey);
+    if (campaign === undefined) {
+      throw new AppError('The campaign this enquiry came from is not recognised', {
+        statusCode: 400,
+        code: 'UNKNOWN_CAMPAIGN',
+        details: { field: 'campaignKey' },
+      });
+    }
+    if (!campaign.isActive()) {
+      throw new AppError('This campaign is not currently accepting enquiries', {
+        statusCode: 409,
+        code: 'CAMPAIGN_INACTIVE',
+      });
+    }
+    return campaign;
   }
 
   private async requireTenant(tenantId: string): Promise<TenantVerification> {

@@ -20,6 +20,105 @@ export const LEAD_WARMTH_LEVELS = ['hot', 'warm', 'cool', 'cold'] as const;
 
 export type LeadWarmth = (typeof LEAD_WARMTH_LEVELS)[number];
 
+/** UK loft-conversion product vocabulary. */
+export const LOFT_TYPES = ['dormer', 'hip_to_gable', 'rooflight', 'mansard', 'unknown'] as const;
+
+export type LoftType = (typeof LOFT_TYPES)[number];
+
+/** Homeowner timescale, aligned with the ai-engine scoring rubric. */
+export const LEAD_TIMELINES = [
+  'immediate',
+  'within_3_months',
+  'within_6_months',
+  'within_12_months',
+  'beyond_12_months',
+  'unknown',
+] as const;
+
+export type LeadTimeline = (typeof LEAD_TIMELINES)[number];
+
+export const SUITABILITY_STATUSES = [
+  'unassessed',
+  'suitable',
+  'survey_required',
+  'unsuitable',
+] as const;
+
+export type SuitabilityStatus = (typeof SUITABILITY_STATUSES)[number];
+
+export const CONSENT_VERSION_MAX_LENGTH = 40;
+const ATTRIBUTION_MAX_LENGTH = 2_048;
+const HASH_PATTERN = /^[0-9a-f]{64}$/;
+
+export interface LeadConsent {
+  readonly given: boolean;
+  readonly at: Date | null;
+  readonly version: string | null;
+  readonly source: string | null;
+  readonly marketingOptIn: boolean;
+}
+
+export interface LeadAttribution {
+  readonly campaignKey: string | null;
+  readonly utmSource: string | null;
+  readonly utmMedium: string | null;
+  readonly utmCampaign: string | null;
+  readonly utmTerm: string | null;
+  readonly utmContent: string | null;
+  readonly landingPage: string | null;
+  readonly referrer: string | null;
+}
+
+/**
+ * Everything a first-party enquiry carries beyond contact details: what the
+ * homeowner wants, when, roughly what they can spend, whether they consented,
+ * and which campaign brought them in.
+ *
+ * It is a value object: `Lead` only validates and stores it.
+ */
+export interface LeadIntakeDetails {
+  readonly loftType: LoftType | null;
+  readonly timeline: LeadTimeline | null;
+  readonly budgetCents: number | null;
+  readonly bedrooms: number | null;
+  readonly suitability: SuitabilityStatus;
+  readonly consent: LeadConsent;
+  readonly attribution: LeadAttribution;
+  readonly retentionExpiresAt: Date | null;
+  readonly ipHash: string | null;
+}
+
+export interface LeadConsentInput {
+  readonly given?: boolean;
+  readonly at?: Date | null;
+  readonly version?: string | null;
+  readonly source?: string | null;
+  readonly marketingOptIn?: boolean;
+}
+
+export interface LeadAttributionInput {
+  readonly campaignKey?: string | null;
+  readonly utmSource?: string | null;
+  readonly utmMedium?: string | null;
+  readonly utmCampaign?: string | null;
+  readonly utmTerm?: string | null;
+  readonly utmContent?: string | null;
+  readonly landingPage?: string | null;
+  readonly referrer?: string | null;
+}
+
+export interface LeadIntakeInput {
+  readonly loftType?: string | null;
+  readonly timeline?: string | null;
+  readonly budgetCents?: number | null;
+  readonly bedrooms?: number | null;
+  readonly suitability?: string | null;
+  readonly consent?: LeadConsentInput;
+  readonly attribution?: LeadAttributionInput;
+  readonly retentionExpiresAt?: Date | null;
+  readonly ipHash?: string | null;
+}
+
 const WARMTH_RANK: Readonly<Record<LeadWarmth, number>> = {
   hot: 4,
   warm: 3,
@@ -76,6 +175,7 @@ export interface CaptureLeadInput {
   readonly externalLeadId: string;
   readonly contact: LeadContactInput;
   readonly form?: LeadFormInput;
+  readonly intake?: LeadIntakeInput;
   readonly rawPayload?: Readonly<Record<string, unknown>>;
   readonly capturedAt: Date;
   readonly now?: Date;
@@ -99,6 +199,8 @@ export interface LeadSnapshot {
   readonly status: LeadStatus;
   readonly warmth: LeadWarmth;
   readonly rawPayload: Readonly<Record<string, unknown>>;
+  readonly intake: LeadIntakeDetails;
+  readonly redactedAt: Date | null;
   readonly capturedAt: Date;
   readonly createdAt: Date;
   readonly updatedAt: Date;
@@ -114,6 +216,143 @@ export function isLeadStatus(value: unknown): value is LeadStatus {
 
 export function isLeadWarmth(value: unknown): value is LeadWarmth {
   return typeof value === 'string' && (LEAD_WARMTH_LEVELS as readonly string[]).includes(value);
+}
+
+export function isLoftType(value: unknown): value is LoftType {
+  return typeof value === 'string' && (LOFT_TYPES as readonly string[]).includes(value);
+}
+
+export function isLeadTimeline(value: unknown): value is LeadTimeline {
+  return typeof value === 'string' && (LEAD_TIMELINES as readonly string[]).includes(value);
+}
+
+export function isSuitabilityStatus(value: unknown): value is SuitabilityStatus {
+  return typeof value === 'string' && (SUITABILITY_STATUSES as readonly string[]).includes(value);
+}
+
+function normalizeEnumValue<Value extends string>(
+  value: string | null | undefined,
+  allowed: readonly Value[],
+  field: string,
+): Value | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+
+  const normalized = value
+    .trim()
+    .toLowerCase()
+    .replace(/[-\s]+/g, '_');
+  if (normalized.length === 0) {
+    return null;
+  }
+  if (!(allowed as readonly string[]).includes(normalized)) {
+    throw invalidLead(
+      'INVALID_LEAD_FIELD',
+      `Lead ${field} must be one of: ${allowed.join(', ')}`,
+      field,
+    );
+  }
+  return normalized as Value;
+}
+
+function normalizeIntake(input: LeadIntakeInput | undefined, now: Date): LeadIntakeDetails {
+  const loftType = normalizeEnumValue(input?.loftType, LOFT_TYPES, 'loftType');
+  const timeline = normalizeEnumValue(input?.timeline, LEAD_TIMELINES, 'timeline');
+  const suitability = normalizeEnumValue(input?.suitability, SUITABILITY_STATUSES, 'suitability');
+
+  const budgetCents = input?.budgetCents ?? null;
+  if (
+    budgetCents !== null &&
+    (!Number.isSafeInteger(budgetCents) || budgetCents < 0 || budgetCents > 100_000_000)
+  ) {
+    throw invalidLead(
+      'INVALID_LEAD_FIELD',
+      'Lead budgetCents must be an integer between 0 and 100000000',
+      'budgetCents',
+    );
+  }
+
+  const bedrooms = input?.bedrooms ?? null;
+  if (bedrooms !== null && (!Number.isSafeInteger(bedrooms) || bedrooms < 1 || bedrooms > 20)) {
+    throw invalidLead(
+      'INVALID_LEAD_FIELD',
+      'Lead bedrooms must be an integer between 1 and 20',
+      'bedrooms',
+    );
+  }
+
+  const given = input?.consent?.given === true;
+  const consentAt = given ? (input?.consent?.at ?? now) : null;
+  if (consentAt !== null && !isValidDate(consentAt)) {
+    throw invalidLead('INVALID_LEAD_TIMESTAMP', 'Lead consent time is invalid', 'consentAt');
+  }
+  if (given && (input?.consent?.version ?? '').trim().length === 0) {
+    throw invalidLead(
+      'CONSENT_EVIDENCE_REQUIRED',
+      'A consented lead must record the consent version that was accepted',
+      'consentVersion',
+    );
+  }
+
+  const retentionExpiresAt = input?.retentionExpiresAt ?? null;
+  if (retentionExpiresAt !== null && !isValidDate(retentionExpiresAt)) {
+    throw invalidLead(
+      'INVALID_LEAD_TIMESTAMP',
+      'Lead retention date is invalid',
+      'retentionExpiresAt',
+    );
+  }
+
+  const ipHash = input?.ipHash ?? null;
+  if (ipHash !== null && !HASH_PATTERN.test(ipHash)) {
+    throw invalidLead(
+      'INVALID_LEAD_FIELD',
+      'Lead ipHash must be a lowercase SHA-256 hex digest',
+      'ipHash',
+    );
+  }
+
+  return {
+    loftType,
+    timeline,
+    budgetCents,
+    bedrooms,
+    suitability: suitability ?? 'unassessed',
+    consent: {
+      given,
+      at: consentAt,
+      version: given
+        ? normalizeOptionalText(
+            input?.consent?.version,
+            'consentVersion',
+            CONSENT_VERSION_MAX_LENGTH,
+          )
+        : null,
+      source: given ? normalizeOptionalText(input?.consent?.source, 'consentSource', 120) : null,
+      marketingOptIn: given && input?.consent?.marketingOptIn === true,
+    },
+    attribution: {
+      campaignKey: normalizeOptionalText(input?.attribution?.campaignKey, 'campaignKey', 100),
+      utmSource: normalizeOptionalText(input?.attribution?.utmSource, 'utmSource', 100),
+      utmMedium: normalizeOptionalText(input?.attribution?.utmMedium, 'utmMedium', 100),
+      utmCampaign: normalizeOptionalText(input?.attribution?.utmCampaign, 'utmCampaign', 120),
+      utmTerm: normalizeOptionalText(input?.attribution?.utmTerm, 'utmTerm', 120),
+      utmContent: normalizeOptionalText(input?.attribution?.utmContent, 'utmContent', 120),
+      landingPage: normalizeOptionalText(
+        input?.attribution?.landingPage,
+        'landingPage',
+        ATTRIBUTION_MAX_LENGTH,
+      ),
+      referrer: normalizeOptionalText(
+        input?.attribution?.referrer,
+        'referrer',
+        ATTRIBUTION_MAX_LENGTH,
+      ),
+    },
+    retentionExpiresAt: retentionExpiresAt === null ? null : new Date(retentionExpiresAt.getTime()),
+    ipHash,
+  };
 }
 
 function isValidDate(value: Date): boolean {
@@ -354,6 +593,8 @@ export class Lead {
       status: 'new',
       warmth: deriveWarmth(phone, message),
       rawPayload: input.rawPayload ?? {},
+      intake: normalizeIntake(input.intake, now),
+      redactedAt: null,
       capturedAt: copyDate(input.capturedAt),
       createdAt: copyDate(now),
       updatedAt: copyDate(now),
@@ -391,7 +632,7 @@ export class Lead {
     assertStoredText(snapshot.propertyType, 'property_type', LEAD_PROPERTY_TYPE_MAX_LENGTH);
     assertStoredText(snapshot.message, 'message', LEAD_MESSAGE_MAX_LENGTH);
 
-    if (snapshot.email === null && snapshot.phone === null) {
+    if (snapshot.email === null && snapshot.phone === null && snapshot.redactedAt === null) {
       throw leadDataCorruption('contact');
     }
     if (snapshot.email !== null && !EMAIL_PATTERN.test(snapshot.email)) {
@@ -412,12 +653,39 @@ export class Lead {
     if (snapshot.updatedAt.getTime() < snapshot.createdAt.getTime()) {
       throw leadDataCorruption('updated_at');
     }
+    if (snapshot.redactedAt !== null && !isValidDate(snapshot.redactedAt)) {
+      throw leadDataCorruption('redacted_at');
+    }
+    if (!isSuitabilityStatus(snapshot.intake.suitability)) {
+      throw leadDataCorruption('intake.suitability');
+    }
+    if (snapshot.intake.consent.given && snapshot.intake.consent.version === null) {
+      throw leadDataCorruption('intake.consent.version');
+    }
+    if (snapshot.intake.ipHash !== null && !HASH_PATTERN.test(snapshot.intake.ipHash)) {
+      throw leadDataCorruption('intake.ip_hash');
+    }
 
     return new Lead({
       ...snapshot,
       capturedAt: copyDate(snapshot.capturedAt),
       createdAt: copyDate(snapshot.createdAt),
       updatedAt: copyDate(snapshot.updatedAt),
+      intake: {
+        ...snapshot.intake,
+        consent: {
+          ...snapshot.intake.consent,
+          at:
+            snapshot.intake.consent.at === null
+              ? null
+              : new Date(snapshot.intake.consent.at.getTime()),
+        },
+        retentionExpiresAt:
+          snapshot.intake.retentionExpiresAt === null
+            ? null
+            : new Date(snapshot.intake.retentionExpiresAt.getTime()),
+      },
+      redactedAt: snapshot.redactedAt === null ? null : new Date(snapshot.redactedAt.getTime()),
     });
   }
 
@@ -489,6 +757,24 @@ export class Lead {
     return { ...this.snapshot.rawPayload };
   }
 
+  get intake(): LeadIntakeDetails {
+    const { consent, attribution, retentionExpiresAt, ...rest } = this.snapshot.intake;
+    return {
+      ...rest,
+      consent: {
+        ...consent,
+        at: consent.at === null ? null : new Date(consent.at.getTime()),
+      },
+      attribution: { ...attribution },
+      retentionExpiresAt:
+        retentionExpiresAt === null ? null : new Date(retentionExpiresAt.getTime()),
+    };
+  }
+
+  get redactedAt(): Date | null {
+    return this.snapshot.redactedAt === null ? null : new Date(this.snapshot.redactedAt.getTime());
+  }
+
   get capturedAt(): Date {
     return copyDate(this.snapshot.capturedAt);
   }
@@ -502,7 +788,14 @@ export class Lead {
   }
 
   isContactable(): boolean {
-    return this.snapshot.email !== null || this.snapshot.phone !== null;
+    return (
+      this.snapshot.redactedAt === null &&
+      (this.snapshot.email !== null || this.snapshot.phone !== null)
+    );
+  }
+
+  isRedacted(): boolean {
+    return this.snapshot.redactedAt !== null;
   }
 
   isTerminal(): boolean {
@@ -513,6 +806,8 @@ export class Lead {
     return {
       ...this.snapshot,
       rawPayload: { ...this.snapshot.rawPayload },
+      intake: this.intake,
+      redactedAt: this.redactedAt,
       capturedAt: copyDate(this.snapshot.capturedAt),
       createdAt: copyDate(this.snapshot.createdAt),
       updatedAt: copyDate(this.snapshot.updatedAt),
@@ -544,6 +839,35 @@ export class Lead {
       return this;
     }
     return this.transition('archived', now);
+  }
+
+  /**
+   * Honours a data-subject erasure request.
+   *
+   * Direct identifiers are removed, but the non-personal commercial facts
+   * (source, campaign attribution, capture time) survive so funnel and revenue
+   * reporting stays correct. Redaction is idempotent.
+   */
+  redact(now: Date = new Date()): Lead {
+    if (this.snapshot.redactedAt !== null) {
+      return this;
+    }
+    if (!isValidDate(now)) {
+      throw invalidLead('INVALID_LEAD_TIMESTAMP', 'Lead timestamp is invalid', 'updatedAt');
+    }
+
+    return new Lead({
+      ...this.snapshot,
+      fullName: null,
+      email: null,
+      phone: null,
+      postcode: null,
+      message: null,
+      rawPayload: {},
+      status: 'archived',
+      redactedAt: copyDate(now),
+      updatedAt: copyDate(now),
+    });
   }
 
   private transition(

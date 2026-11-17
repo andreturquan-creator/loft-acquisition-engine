@@ -7,7 +7,7 @@ module.exports = {
       comment:
         'A bounded context must never import another bounded context. Integrate through events or ports wired in the composition root.',
       from: { path: '^src/modules/tenant/' },
-      to: { path: '^src/modules/(billing|discovery|ai-engine|outreach)/' },
+      to: { path: '^src/modules/(billing|discovery|ai-engine|outreach|crm)/' },
     },
     {
       name: 'billing-uses-only-tenant-public-api',
@@ -23,7 +23,7 @@ module.exports = {
       comment:
         'Billing has exactly one allowed module dependency (the tenant verification façade); every other context is event-based.',
       from: { path: '^src/modules/billing/' },
-      to: { path: '^src/modules/(discovery|ai-engine|outreach)/' },
+      to: { path: '^src/modules/(discovery|ai-engine|outreach|crm)/' },
     },
     {
       name: 'discovery-does-not-import-other-modules',
@@ -31,7 +31,7 @@ module.exports = {
       comment:
         'Discovery may verify tenants only through src/modules/tenant/index.ts. Every other context is event-based.',
       from: { path: '^src/modules/discovery/' },
-      to: { path: '^src/modules/(billing|ai-engine|outreach)/' },
+      to: { path: '^src/modules/(billing|ai-engine|outreach|crm)/' },
     },
     {
       name: 'discovery-uses-only-tenant-public-api',
@@ -53,9 +53,9 @@ module.exports = {
       name: 'ai-engine-does-not-import-other-modules',
       severity: 'error',
       comment:
-        'Billing and outreach are reached asynchronously through outbox events, never as direct imports.',
+        'Billing, outreach and crm are reached asynchronously through outbox events, never as direct imports.',
       from: { path: '^src/modules/ai-engine/' },
-      to: { path: '^src/modules/(billing|outreach)/' },
+      to: { path: '^src/modules/(billing|outreach|crm)/' },
     },
     {
       name: 'outreach-uses-only-public-facades',
@@ -69,9 +69,25 @@ module.exports = {
       name: 'outreach-does-not-import-other-modules',
       severity: 'error',
       comment:
-        'Billing and the ai-engine are reached asynchronously through outbox events, never as direct imports.',
+        'Billing, the ai-engine and crm are reached asynchronously through outbox events, never as direct imports.',
       from: { path: '^src/modules/outreach/' },
-      to: { path: '^src/modules/(billing|ai-engine)/' },
+      to: { path: '^src/modules/(billing|ai-engine|crm)/' },
+    },
+    {
+      name: 'crm-uses-only-public-facades',
+      severity: 'error',
+      comment:
+        'The crm may verify tenants and read leads only through tenant/index.ts and discovery/index.ts. No other context table is reachable.',
+      from: { path: '^src/modules/crm/' },
+      to: { path: '^src/modules/(tenant|discovery)/(?!index\\.ts$).+' },
+    },
+    {
+      name: 'crm-does-not-import-other-modules',
+      severity: 'error',
+      comment:
+        'Billing, the ai-engine and outreach are other contexts; the crm reaches them through events or composition-root injection, never imports.',
+      from: { path: '^src/modules/crm/' },
+      to: { path: '^src/modules/(billing|ai-engine|outreach)/' },
     },
     {
       name: 'modules-use-injected-adapters-not-composition-root',

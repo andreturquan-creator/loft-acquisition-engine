@@ -65,7 +65,7 @@ describe('HTTP application', () => {
     });
     expect(response.body.uptimeSeconds).toBeTypeOf('number');
     expect(response.body.checks.database.status).toBe('up');
-    expect(response.body.checks.modules).toHaveLength(5);
+    expect(response.body.checks.modules).toHaveLength(6);
     expect(response.headers['cache-control']).toBe('no-store');
   });
 
@@ -75,7 +75,7 @@ describe('HTTP application', () => {
     expect(response.status).toBe(200);
     expect(response.body.status).toBe('up');
     expect(response.body.checks.database.status).toBe('up');
-    expect(response.body.checks.modules).toHaveLength(5);
+    expect(response.body.checks.modules).toHaveLength(6);
     expect(response.body.checks.modules).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ name: 'tenant', status: 'up' }),
@@ -83,6 +83,7 @@ describe('HTTP application', () => {
         expect.objectContaining({ name: 'discovery', status: 'up' }),
         expect.objectContaining({ name: 'ai-engine', status: 'up' }),
         expect.objectContaining({ name: 'outreach', status: 'up' }),
+        expect.objectContaining({ name: 'crm', status: 'up' }),
       ]),
     );
   });
@@ -96,9 +97,10 @@ describe('HTTP application', () => {
       'discovery',
       'ai-engine',
       'outreach',
+      'crm',
     ]);
 
-    for (const path of ['tenants', 'billing', 'discovery', 'ai-engine', 'outreach']) {
+    for (const path of ['tenants', 'billing', 'discovery', 'ai-engine', 'outreach', 'crm']) {
       const response = await request(application.express).get(`/api/v1/${path}/status`);
       expect(response.status).toBe(200);
       expect(response.body.status).toBe('loaded');

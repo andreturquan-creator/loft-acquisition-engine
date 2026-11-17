@@ -1,4 +1,11 @@
-export const MODULE_NAMES = ['tenant', 'billing', 'discovery', 'ai-engine', 'outreach'] as const;
+export const MODULE_NAMES = [
+  'tenant',
+  'billing',
+  'discovery',
+  'ai-engine',
+  'outreach',
+  'crm',
+] as const;
 
 export type ModuleName = (typeof MODULE_NAMES)[number];
 

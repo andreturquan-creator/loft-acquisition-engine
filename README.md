@@ -1,7 +1,7 @@
 # Loft Acquisition Engine
 
 A modular monolith for a B2B SaaS product that helps loft-conversion contractors acquire
-homeowner clients. One deployable, one PostgreSQL database, and five bounded contexts with
+homeowner clients. One deployable, one PostgreSQL database, and six bounded contexts with
 hard compile-time boundaries.
 
 **Stack:** Node.js 24 · TypeScript · Express 5 · PostgreSQL 17 · pnpm
@@ -13,7 +13,7 @@ hard compile-time boundaries.
 | Concern              | Decision                                                                           |
 | -------------------- | ---------------------------------------------------------------------------------- |
 | Deployment           | Single stateless Node process, horizontally scalable behind a load balancer        |
-| Domain boundaries    | `tenant`, `billing`, `discovery`, `ai-engine`, `outreach`                          |
+| Domain boundaries    | `tenant`, `billing`, `discovery`, `ai-engine`, `outreach`, `crm`                   |
 | Module communication | Events/projections, plus tenant/discovery façades for verification and lead lookup |
 | Data ownership       | One PostgreSQL schema per context, no cross-schema foreign keys                    |
 | Composition          | A small composition root in `src/bootstrap/` wires adapters into module factories  |
@@ -184,13 +184,14 @@ body as authorization.
 
 ## Module ownership
 
-| Module      | Owns                                                                | Schema        | Public entry point               |
-| ----------- | ------------------------------------------------------------------- | ------------- | -------------------------------- |
-| `tenant`    | Organizations, users, memberships, roles, tenant lifecycle          | `tenant.*`    | `src/modules/tenant/index.ts`    |
-| `billing`   | Plans, subscriptions, invoices, Stripe mapping, webhook idempotency | `billing.*`   | `src/modules/billing/index.ts`   |
-| `discovery` | Facebook ad accounts, campaign cache, lead intake                   | `discovery.*` | `src/modules/discovery/index.ts` |
-| `ai-engine` | Deterministic lead scoring, scoring configuration, evaluations      | `ai_engine.*` | `src/modules/ai-engine/index.ts` |
-| `outreach`  | Templates, cadences, dispatch, delivery state, opt-out suppression  | `outreach.*`  | `src/modules/outreach/index.ts`  |
+| Module      | Owns                                                                    | Schema        | Public entry point               |
+| ----------- | ----------------------------------------------------------------------- | ------------- | -------------------------------- |
+| `tenant`    | Organizations, users, memberships, roles, tenant lifecycle              | `tenant.*`    | `src/modules/tenant/index.ts`    |
+| `billing`   | Plans, subscriptions, invoices, Stripe mapping, webhook idempotency     | `billing.*`   | `src/modules/billing/index.ts`   |
+| `discovery` | Facebook ad accounts, campaign cache, lead intake                       | `discovery.*` | `src/modules/discovery/index.ts` |
+| `ai-engine` | Deterministic lead scoring, scoring configuration, evaluations          | `ai_engine.*` | `src/modules/ai-engine/index.ts` |
+| `outreach`  | Templates, cadences, dispatch, delivery state, opt-out suppression      | `outreach.*`  | `src/modules/outreach/index.ts`  |
+| `crm`       | Pipeline stages, appointments, quotations, deals, acquisition reporting | `crm.*`       | `src/modules/crm/index.ts`       |
 
 Each module is private except for its `index.ts` factory. The composition root imports only
 those entry points. See [docs/module-boundaries.md](docs/module-boundaries.md).
@@ -362,7 +363,7 @@ E2E_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/postgres pnpm tes
 ## Baseline scope
 
 This repository contains the production-grade platform shell plus the `tenant`, `billing`,
-`discovery`, `ai-engine` and `outreach` vertical slices. The following are deliberately left
+`discovery`, `ai-engine`, `outreach` and `crm` vertical slices. The following are deliberately left
 for the next increments:
 
 - Tenant invitations, user provisioning and self-service membership management

@@ -10,6 +10,7 @@ import { createModules } from './bootstrap/modules.js';
 import { SERVICE_NAME, SERVICE_VERSION } from './config/constants.js';
 import type { AppConfig } from './config/env.js';
 import { createErrorHandler } from './infrastructure/http/error-handler.js';
+import { PostgresAuditLogger } from './infrastructure/audit/postgres-audit-logger.js';
 import { notFoundHandler } from './infrastructure/http/not-found.js';
 import { requestContext } from './infrastructure/http/request-context.js';
 import { createAuthenticationMiddleware } from './interface/http/middleware/auth.js';
@@ -105,14 +106,16 @@ export function createApp(dependencies: ApplicationDependencies): Application {
   const { config, logger, database, eventBus } = dependencies;
 
   const guards = createAuthorizationGuards();
+  const audit = new PostgresAuditLogger(database, logger);
   const modules =
     dependencies.modules ??
     createModules(
-      { logger, database, eventBus, guards },
+      { logger, database, eventBus, guards, audit },
       config.modules.enabled,
       config.integrations.stripe,
       config.integrations.facebook,
       config.integrations.outreach,
+      config.privacy,
     );
 
   const moduleManager = new ModuleManager(modules, logger);

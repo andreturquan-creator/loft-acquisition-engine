@@ -7,12 +7,13 @@
  * remains the only place that knows how an identity was authenticated.
  */
 
-export const ROLES = ['owner', 'admin', 'operator'] as const;
+export const ROLES = ['platform_admin', 'owner', 'admin', 'operator'] as const;
 
 export type Role = (typeof ROLES)[number];
 
 export const PERMISSIONS = {
   tenantCreate: 'tenant:create',
+  tenantList: 'tenant:list',
   tenantRead: 'tenant:read',
   tenantManage: 'tenant:manage',
   tenantSuspend: 'tenant:suspend',
@@ -26,6 +27,8 @@ export const PERMISSIONS = {
   outreachRead: 'outreach:read',
   outreachManage: 'outreach:manage',
   outreachDispatch: 'outreach:dispatch',
+  crmRead: 'crm:read',
+  crmManage: 'crm:manage',
 } as const;
 
 export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
@@ -33,16 +36,39 @@ export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
 const ALL_PERMISSIONS = Object.values(PERMISSIONS) as readonly Permission[];
 
 /**
+ * Permissions that only a platform operator may hold. Client workspaces are
+ * provisioned by the platform, so a workspace owner can neither create another
+ * workspace nor enumerate the client book.
+ */
+const PLATFORM_ONLY_PERMISSIONS: readonly Permission[] = [
+  PERMISSIONS.tenantCreate,
+  PERMISSIONS.tenantList,
+];
+
+/**
  * Least-privilege matrix.
  *
- * - `owner` is the only role that can create or close a tenant.
- * - `admin` runs the account (billing, integrations, scoring, outreach) but
+ * - `platform_admin` runs the platform: provision clients, list the book, and
+ *   step into any workspace operation.
+ * - `owner` runs one workspace and may suspend or close it, but cannot create
+ *   or enumerate other tenants.
+ * - `admin` runs the account (billing, integrations, scoring, CRM, outreach) but
  *   cannot destroy it.
- * - `operator` runs day-to-day lead operations and may connect ad accounts,
- *   manage cadences and dispatch, but cannot see billing or change scoring.
+ * - `operator` runs day-to-day lead and CRM operations, and may connect ad
+ *   accounts, manage cadences and dispatch, but cannot see billing or change
+ *   scoring.
  */
+const PLATFORM_ADMIN_PERMISSIONS: readonly Permission[] = ALL_PERMISSIONS;
+
+const OWNER_PERMISSIONS: readonly Permission[] = ALL_PERMISSIONS.filter(
+  (permission) => !PLATFORM_ONLY_PERMISSIONS.includes(permission),
+);
+
 const ADMIN_PERMISSIONS: readonly Permission[] = ALL_PERMISSIONS.filter(
-  (permission) => permission !== PERMISSIONS.tenantCreate && permission !== PERMISSIONS.tenantClose,
+  (permission) =>
+    permission !== PERMISSIONS.tenantCreate &&
+    permission !== PERMISSIONS.tenantList &&
+    permission !== PERMISSIONS.tenantClose,
 );
 
 const OPERATOR_PERMISSIONS: readonly Permission[] = [
@@ -53,10 +79,13 @@ const OPERATOR_PERMISSIONS: readonly Permission[] = [
   PERMISSIONS.outreachRead,
   PERMISSIONS.outreachManage,
   PERMISSIONS.outreachDispatch,
+  PERMISSIONS.crmRead,
+  PERMISSIONS.crmManage,
 ];
 
 export const ROLE_PERMISSIONS: Readonly<Record<Role, readonly Permission[]>> = Object.freeze({
-  owner: ALL_PERMISSIONS,
+  platform_admin: PLATFORM_ADMIN_PERMISSIONS,
+  owner: OWNER_PERMISSIONS,
   admin: ADMIN_PERMISSIONS,
   operator: OPERATOR_PERMISSIONS,
 });

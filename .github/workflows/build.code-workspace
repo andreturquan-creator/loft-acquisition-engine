@@ -1,11 +1,11 @@
 {
-	"folders": [
-		{
-			"path": "../../../../../../AppData/Roaming/Open Design/namespaces/release-stable-win/data/projects/ce1f71dd-da3e-490f-bfe0-804550a7d169"
-		},
-		{
-			"path": "../.."
-		}
-	],
-	"settings": {}
+  "folders": [
+    {
+      "path": "../../../../../../AppData/Roaming/Open Design/namespaces/release-stable-win/data/projects/ce1f71dd-da3e-490f-bfe0-804550a7d169",
+    },
+    {
+      "path": "../..",
+    },
+  ],
+  "settings": {},
 }
