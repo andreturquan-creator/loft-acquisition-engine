@@ -67,6 +67,7 @@ function leadRecord(overrides: Partial<LeadContactRecord> = {}): LeadContactReco
     postcode: 'SW1A 1AA',
     propertyType: 'terraced',
     capturedAt: NOW,
+    outreachApproved: true,
     ...overrides,
   };
 }
@@ -302,6 +303,17 @@ describe('lead enrolment', () => {
 
     const result = await fixture.enroll.handle(TENANT_ID, enrollCommand());
     expect(result).toMatchObject({ outcome: 'skipped', reason: 'lead-not-contactable' });
+  });
+
+  it('skips an enquiry that has not been approved for outreach', async () => {
+    // Regression: an unauthenticated form submission must not trigger an
+    // automated message to the contact it supplied.
+    const fixture = await createFixture();
+    fixture.leads.leads.set(LEAD_ID, leadRecord({ outreachApproved: false }));
+
+    const result = await fixture.enroll.handle(TENANT_ID, enrollCommand());
+    expect(result).toMatchObject({ outcome: 'skipped', reason: 'outreach-not-approved' });
+    expect(fixture.gateway.sent).toHaveLength(0);
   });
 
   it('reports no matching sequence when the tenant has none', async () => {

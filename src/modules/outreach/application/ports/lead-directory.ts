@@ -19,6 +19,11 @@ export interface LeadContactRecord {
   readonly postcode: string | null;
   readonly propertyType: string | null;
   readonly capturedAt: Date;
+  /**
+   * False until a tenant member clears an unverified public enquiry for
+   * automated contact. Outreach must not message a lead while this is false.
+   */
+  readonly outreachApproved: boolean;
 }
 
 /**

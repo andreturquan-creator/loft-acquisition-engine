@@ -74,6 +74,7 @@ export class DiscoveryLeadDirectory implements LeadDirectory {
       postcode: contact.postcode,
       propertyType: contact.propertyType,
       capturedAt: contact.capturedAt,
+      outreachApproved: contact.outreachApproved,
     };
   }
 }

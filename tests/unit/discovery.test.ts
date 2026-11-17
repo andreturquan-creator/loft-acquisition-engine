@@ -406,6 +406,24 @@ class InMemoryDiscoveryRepository implements DiscoveryRepository {
     return Promise.resolve(lead);
   }
 
+  /** Leads cleared for automated outreach, mirroring `outreach_approved_at`. */
+  readonly approvedOutreach = new Set<string>();
+
+  approveLeadOutreach(
+    tenantId: string,
+    leadId: string,
+    _actorUserId: string,
+    _now: Date,
+  ): Promise<boolean> {
+    const exists = [...this.leads.values()].some(
+      (lead) => lead.tenantId === tenantId && lead.id === leadId && !lead.isRedacted(),
+    );
+    if (exists) {
+      this.approvedOutreach.add(leadId);
+    }
+    return Promise.resolve(exists);
+  }
+
   redactExpiredLeads(tenantId: string, now: Date): Promise<number> {
     let redacted = 0;
     for (const [key, lead] of this.leads) {
@@ -421,8 +439,7 @@ class InMemoryDiscoveryRepository implements DiscoveryRepository {
     return Promise.resolve(redacted);
   }
 
-  listTenantIdsWithExpiredLeads(now: Date, limit: number): Promise<readonly string[]> {
-    const tenants = new Set<string>();
+  listTenantIdsWithExpiredLeads(now: Date, limit: number): Promise<readonly string[]> {    const tenants = new Set<string>();
     for (const lead of this.leads.values()) {
       if (lead.isRedacted()) {
         continue;

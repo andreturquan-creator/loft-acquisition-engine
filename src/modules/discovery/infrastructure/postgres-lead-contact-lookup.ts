@@ -14,10 +14,11 @@ interface LeadContactRow extends Record<string, unknown> {
   readonly postcode: string | null;
   readonly property_type: string | null;
   readonly captured_at: Date | string;
+  readonly outreach_approved_at: Date | string | null;
 }
 
 const LEAD_CONTACT_COLUMNS = `id, tenant_id, status, warmth, full_name, email, phone,
-  postcode, property_type, captured_at`;
+  postcode, property_type, captured_at, outreach_approved_at`;
 
 function discoveryDataCorruption(field: string): AppError {
   return new AppError(`Stored discovery lead has an invalid ${field}`, {
@@ -91,6 +92,7 @@ export class PostgresLeadContactLookup implements LeadContactLookup {
       postcode: row.postcode,
       propertyType: row.property_type,
       capturedAt: toDate(row.captured_at, 'captured_at'),
+      outreachApproved: row.outreach_approved_at !== null,
     };
   }
 }

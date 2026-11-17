@@ -40,6 +40,7 @@ export type EnrollLeadSkipReason =
   | 'tenant-inactive'
   | 'lead-not-found'
   | 'lead-not-contactable'
+  | 'outreach-not-approved'
   | 'no-contact-details'
   | 'no-matching-sequence'
   | 'sequence-not-found'
@@ -115,6 +116,11 @@ export class EnrollLeadHandler {
     }
     if (!isLeadContactableStatus(lead.status)) {
       return skipped('lead-not-contactable');
+    }
+    if (!lead.outreachApproved) {
+      // An unverified public form submission must be cleared by a tenant member
+      // before anything is sent to the contact it supplied.
+      return skipped('outreach-not-approved');
     }
 
     const selection = await this.selectSequence(tenantId, command);

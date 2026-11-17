@@ -370,6 +370,7 @@ function outreachOptions(
         postcode: 'SW1A 1AA',
         propertyType: 'terraced',
         capturedAt: NOW,
+        outreachApproved: true,
       }),
   };
 

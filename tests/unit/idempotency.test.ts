@@ -87,6 +87,7 @@ function createLeadRecord(): LeadIngestionRecord {
   return {
     lead,
     contactFingerprint: null,
+    outreachApproved: false,
     outbox: {
       eventType: 'discovery.lead.captured',
       payload: {

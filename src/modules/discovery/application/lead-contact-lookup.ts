@@ -19,6 +19,11 @@ export interface LeadContact {
   readonly postcode: string | null;
   readonly propertyType: string | null;
   readonly capturedAt: Date;
+  /**
+   * False for an unapproved public form submission. Outreach must not contact a
+   * lead until a tenant member has cleared it.
+   */
+  readonly outreachApproved: boolean;
 }
 
 /**

@@ -757,12 +757,13 @@ export class PostgresDiscoveryRepository implements DiscoveryRepository {
            consent_version, consent_source, marketing_opt_in, utm_source, utm_medium,
            utm_campaign, utm_term, utm_content, landing_page, referrer, ip_hash,
            retention_expires_at, redacted_at, message, status, warmth, raw_payload, captured_at,
-           consent_text_hash, contact_fingerprint
+           consent_text_hash, contact_fingerprint, outreach_approved_at
          )
          VALUES (
            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
            $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33,
-           $34, $35, $36, $37, $38::jsonb, $39, $40, $41
+           $34, $35, $36, $37, $38::jsonb, $39, $40, $41,
+           CASE WHEN $42 THEN now() ELSE NULL END
          )
          ON CONFLICT (tenant_id, source, external_lead_id) DO NOTHING
          RETURNING ${LEAD_COLUMNS}`,
@@ -808,6 +809,7 @@ export class PostgresDiscoveryRepository implements DiscoveryRepository {
           lead.capturedAt,
           intake.consent.textHash,
           record.contactFingerprint,
+          record.outreachApproved,
         ],
       );
 
@@ -927,6 +929,26 @@ export class PostgresDiscoveryRepository implements DiscoveryRepository {
 
       return mapLead(row);
     });
+  }
+
+  async approveLeadOutreach(
+    tenantId: string,
+    leadId: string,
+    actorUserId: string,
+    now: Date,
+  ): Promise<boolean> {
+    const result = await this.database.query<{ id: string }>(
+      `UPDATE discovery.leads
+       SET outreach_approved_at = COALESCE(outreach_approved_at, $3),
+           outreach_approved_by = COALESCE(outreach_approved_by, $4)
+       WHERE tenant_id = $1
+         AND id = $2
+         AND redacted_at IS NULL
+       RETURNING id`,
+      [tenantId, leadId, now, actorUserId],
+    );
+
+    return (result.rowCount ?? 0) > 0;
   }
 
   async redactExpiredLeads(tenantId: string, now: Date): Promise<number> {

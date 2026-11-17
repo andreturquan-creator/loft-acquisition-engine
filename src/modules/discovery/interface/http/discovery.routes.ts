@@ -527,6 +527,17 @@ export function createDiscoveryRouter(
     response.status(200).json(serializeLead(lead));
   });
 
+  router.post('/tenants/:tenantId/leads/:leadId/outreach-approval', manage, async (request, response) => {
+    const tenantId = authenticatedTenantId(request);
+    const principal = request.auth;
+    if (principal === undefined) {
+      throw AppError.unauthorized('A tenant context is required');
+    }
+    const leadId = routeParamOrThrow(request.params.leadId, 'leadId');
+    const lead = await service.approveOutreach(tenantId, leadId, principal.userId);
+    response.status(200).json(serializeLead(lead));
+  });
+
   router.post('/tenants/:tenantId/leads/retention/purge', manage, async (request, response) => {
     const tenantId = authenticatedTenantId(request);
     const redacted = await service.purgeExpiredLeads(tenantId);

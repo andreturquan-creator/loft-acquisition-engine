@@ -14,6 +14,7 @@ import { createDiscoveryModule } from '../../src/modules/discovery/index.js';
 import { CURRENT_CONSENT_POLICY } from '../../src/modules/discovery/domain/consent.js';
 import { PostgresLeadErasure } from '../../src/infrastructure/erasure/postgres-lead-erasure.js';
 import { PostgresDiscoveryRepository } from '../../src/modules/discovery/infrastructure/postgres-discovery-repository.js';
+import { PostgresLeadContactLookup } from '../../src/modules/discovery/infrastructure/postgres-lead-contact-lookup.js';
 import { createTenantModule } from '../../src/modules/tenant/index.js';
 import type { ModuleContext, Role } from '../../src/shared/index.js';
 import {
@@ -319,6 +320,17 @@ describe.skipIf(!available)('Milestone 1 acceptance journey', () => {
         [TENANT_A],
       );
       expect(leadCount.rows[0]?.count).toBe('1');
+
+      // A public form submission is not cleared for automated contact on its
+      // own: outreach sees it as unapproved until a tenant member approves it.
+      const contacts = new PostgresLeadContactLookup(fixture.database);
+      expect((await contacts.findLeadContact(TENANT_A, leadId))?.outreachApproved).toBe(false);
+
+      const approval = await request(fixture.app.express)
+        .post(`/api/v1/discovery/tenants/${TENANT_A}/leads/${leadId}/outreach-approval`)
+        .set(ownerA());
+      expect(approval.status).toBe(200);
+      expect((await contacts.findLeadContact(TENANT_A, leadId))?.outreachApproved).toBe(true);
 
       const stored = await fixture.database.query<Record<string, unknown>>(
         `SELECT tenant_id, source, campaign_key, consent_given, consent_version,

@@ -22,6 +22,12 @@ export interface LeadIngestionRecord {
    * a business attribute of the enquiry.
    */
   readonly contactFingerprint: string | null;
+  /**
+   * Whether the lead may enter automated outreach immediately. True only for
+   * sources whose provenance is verified (a signed provider webhook); open
+   * public form submissions require an explicit approval.
+   */
+  readonly outreachApproved: boolean;
 }
 
 export type LeadIngestionOutcome =
@@ -100,6 +106,17 @@ export interface DiscoveryRepository {
 
   /** Replaces the mutable fields of an existing tenant-scoped lead. */
   updateLead(lead: Lead): Promise<Lead>;
+
+  /**
+   * Clears a lead for automated outreach. Idempotent: an already-approved lead
+   * keeps its original approver and timestamp.
+   */
+  approveLeadOutreach(
+    tenantId: string,
+    leadId: string,
+    actorUserId: string,
+    now: Date,
+  ): Promise<boolean>;
 
   /**
    * Bulk redaction for the retention control. Returns the number of leads

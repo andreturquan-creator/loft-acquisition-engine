@@ -310,6 +310,8 @@ export interface DiscoveryService {
   captureFirstPartyLead(input: FirstPartyLeadInput): Promise<FirstPartyLeadResult>;
   eraseLead(tenantId: string, leadId: string): Promise<LeadSummary>;
   purgeExpiredLeads(tenantId: string): Promise<number>;
+  /** Clears a lead for automated outreach; required for public form enquiries. */
+  approveOutreach(tenantId: string, leadId: string, actorUserId: string): Promise<LeadSummary>;
   /** Scheduled sweep across every tenant with an expired lead. */
   runRetentionSweep(): Promise<{ tenants: number; redacted: number }>;
 }
@@ -1100,6 +1102,9 @@ export class DefaultDiscoveryService implements DiscoveryService {
     const outcome = await this.repository.saveLeadWithOutbox({
       lead,
       contactFingerprint: fingerprint,
+      // A public, unauthenticated form submission must be approved by a tenant
+      // member before it can trigger automated contact.
+      outreachApproved: false,
       outbox: {
         eventType: DISCOVERY_EVENT_TYPES.leadCaptured,
         payload: leadCapturedPayload(lead, {
@@ -1170,8 +1175,58 @@ export class DefaultDiscoveryService implements DiscoveryService {
    * Erasure control. Removes direct identifiers and archives the lead while
    * keeping non-personal funnel history intact.
    */
-  async eraseLead(tenantId: string, leadId: string): Promise<LeadSummary> {
+  /**
+   * Clears a lead for automated outreach.
+   *
+   * Public form submissions arrive unapproved so that the unauthenticated intake
+   * endpoint cannot be used to message a third party. Approval is the explicit
+   * human step that lets the lead enter a sequence.
+   */
+  async approveOutreach(
+    tenantId: string,
+    leadId: string,
+    actorUserId: string,
+  ): Promise<LeadSummary> {
     await this.requireTenant(tenantId);
+    if (!isUuid(leadId)) {
+      throw new AppError('Lead id must be a UUID', {
+        statusCode: 400,
+        code: 'INVALID_LEAD_ID',
+        details: { field: 'leadId' },
+      });
+    }
+
+    const lead = await this.repository.findLeadById(tenantId, leadId);
+    if (lead === undefined) {
+      throw new AppError('Lead not found', { statusCode: 404, code: 'LEAD_NOT_FOUND' });
+    }
+    if (lead.redactedAt !== null) {
+      throw AppError.conflict('An erased lead cannot be approved for outreach', 'LEAD_ARCHIVED');
+    }
+
+    const now = this.now();
+    const approved = await this.repository.approveLeadOutreach(tenantId, leadId, actorUserId, now);
+    if (!approved) {
+      throw AppError.conflict(
+        'The lead could not be approved for outreach',
+        'LEAD_APPROVAL_CONFLICT',
+      );
+    }
+
+    await this.intakeOptions.audit?.record({
+      tenantId,
+      actorUserId,
+      action: 'discovery.lead.outreach_approved',
+      resourceType: 'lead',
+      resourceId: leadId,
+      metadata: { source: lead.source },
+      occurredAt: now,
+    });
+
+    return toLeadSummary(lead);
+  }
+
+  async eraseLead(tenantId: string, leadId: string): Promise<LeadSummary> {    await this.requireTenant(tenantId);
     if (!isUuid(leadId)) {
       throw new AppError('Lead id must be a UUID', {
         statusCode: 400,
@@ -1360,6 +1415,9 @@ export class DefaultDiscoveryService implements DiscoveryService {
         email: lead.email,
         phone: lead.phone,
       }),
+      // Provenance is a verifiable Meta signature rather than an open form, so
+      // these may enter outreach immediately.
+      outreachApproved: true,
       outbox: {
         eventType: DISCOVERY_EVENT_TYPES.leadCaptured,
         payload: leadCapturedPayload(lead, {
