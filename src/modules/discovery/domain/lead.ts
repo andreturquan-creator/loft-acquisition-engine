@@ -882,6 +882,24 @@ export class Lead {
       postcode: null,
       message: null,
       rawPayload: {},
+      // Erasure must remove every direct identifier, not just the contact
+      // block: the IP hash, the referring page and the campaign attribution can
+      // each single out a household. Consent evidence and the commercial facts
+      // (campaign, dates) survive so the audit trail remains meaningful.
+      intake: {
+        ...this.snapshot.intake,
+        ipHash: null,
+        attribution: {
+          campaignKey: this.snapshot.intake.attribution.campaignKey,
+          utmSource: null,
+          utmMedium: null,
+          utmCampaign: null,
+          utmTerm: null,
+          utmContent: null,
+          landingPage: null,
+          referrer: null,
+        },
+      },
       status: 'archived',
       redactedAt: copyDate(now),
       updatedAt: copyDate(now),

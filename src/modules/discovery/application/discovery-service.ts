@@ -1292,6 +1292,13 @@ export class DefaultDiscoveryService implements DiscoveryService {
           formId: submission.formId,
           fieldValues: submission.fieldValues,
         },
+        intake: {
+          suitability: 'unassessed',
+          // Facebook leads previously carried no retention date and were kept
+          // indefinitely. They hold the same personal data as a website enquiry
+          // and are subject to the same policy.
+          retentionExpiresAt: this.retentionExpiry(now),
+        },
         capturedAt: notification.createdTime,
         now,
       });

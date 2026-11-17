@@ -835,8 +835,9 @@ export class PostgresDiscoveryRepository implements DiscoveryRepository {
 
   async updateLead(lead: Lead): Promise<Lead> {
     const intake = lead.intake;
-    const result = await this.database.query<LeadRow>(
-      `UPDATE discovery.leads
+    return this.database.transaction<Lead>(async (transaction) => {
+      const result = await transaction.query<LeadRow>(
+        `UPDATE discovery.leads
        SET full_name = $3,
            email = $4,
            phone = $5,
@@ -864,70 +865,115 @@ export class PostgresDiscoveryRepository implements DiscoveryRepository {
            referrer = $27,
            ip_hash = $28,
            retention_expires_at = $29,
-           redacted_at = $30
+           redacted_at = $30,
+           -- Redaction drops the duplicate-detection fingerprint too, otherwise
+           -- an erased lead could still be linked to later submissions.
+           contact_fingerprint = CASE
+             WHEN $30::timestamptz IS NULL THEN contact_fingerprint
+             ELSE NULL
+           END
        WHERE tenant_id = $1 AND id = $2
        RETURNING ${LEAD_COLUMNS}`,
-      [
-        lead.tenantId,
-        lead.id,
-        lead.fullName,
-        lead.email,
-        lead.phone,
-        lead.postcode,
-        lead.message,
-        JSON.stringify(lead.rawPayload) ?? '{}',
-        lead.status,
-        lead.warmth,
-        intake.loftType,
-        intake.timeline,
-        intake.budgetCents,
-        intake.bedrooms,
-        intake.suitability,
-        intake.consent.given,
-        intake.consent.at,
-        intake.consent.version,
-        intake.consent.source,
-        intake.consent.marketingOptIn,
-        intake.attribution.utmSource,
-        intake.attribution.utmMedium,
-        intake.attribution.utmCampaign,
-        intake.attribution.utmTerm,
-        intake.attribution.utmContent,
-        intake.attribution.landingPage,
-        intake.attribution.referrer,
-        intake.ipHash,
-        intake.retentionExpiresAt,
-        lead.redactedAt,
-      ],
-    );
+        [
+          lead.tenantId,
+          lead.id,
+          lead.fullName,
+          lead.email,
+          lead.phone,
+          lead.postcode,
+          lead.message,
+          JSON.stringify(lead.rawPayload) ?? '{}',
+          lead.status,
+          lead.warmth,
+          intake.loftType,
+          intake.timeline,
+          intake.budgetCents,
+          intake.bedrooms,
+          intake.suitability,
+          intake.consent.given,
+          intake.consent.at,
+          intake.consent.version,
+          intake.consent.source,
+          intake.consent.marketingOptIn,
+          intake.attribution.utmSource,
+          intake.attribution.utmMedium,
+          intake.attribution.utmCampaign,
+          intake.attribution.utmTerm,
+          intake.attribution.utmContent,
+          intake.attribution.landingPage,
+          intake.attribution.referrer,
+          intake.ipHash,
+          intake.retentionExpiresAt,
+          lead.redactedAt,
+        ],
+      );
 
-    const row = result.rows[0];
-    if (row === undefined) {
-      throw AppError.notFound('Lead not found');
-    }
-    return mapLead(row);
+      const row = result.rows[0];
+      if (row === undefined) {
+        throw AppError.notFound('Lead not found');
+      }
+
+      if (lead.redactedAt !== null) {
+        // The queued outbox payload holds its own copy of the enquiry, so an
+        // erasure that only touched discovery.leads would leave the personal
+        // data queued for delivery.
+        await transaction.query(
+          `UPDATE shared.outbox_events
+           SET payload = payload - 'fullName' - 'email' - 'phone' - 'postcode' - 'message'
+           WHERE tenant_id = $1 AND payload->>'leadId' = $2`,
+          [lead.tenantId, lead.id],
+        );
+      }
+
+      return mapLead(row);
+    });
   }
 
   async redactExpiredLeads(tenantId: string, now: Date): Promise<number> {
-    const result = await this.database.query(
-      `UPDATE discovery.leads
-       SET full_name = NULL,
-           email = NULL,
-           phone = NULL,
-           postcode = NULL,
-           message = NULL,
-           raw_payload = '{}'::jsonb,
-           status = 'archived',
-           redacted_at = $2,
-           retention_expires_at = NULL
-       WHERE tenant_id = $1
-         AND redacted_at IS NULL
-         AND retention_expires_at IS NOT NULL
-         AND retention_expires_at <= $2`,
-      [tenantId, now],
-    );
+    return this.database.transaction<number>(async (transaction) => {
+      const redacted = await transaction.query<{ id: string }>(
+        `UPDATE discovery.leads
+         SET full_name = NULL,
+             email = NULL,
+             phone = NULL,
+             postcode = NULL,
+             message = NULL,
+             raw_payload = '{}'::jsonb,
+             ip_hash = NULL,
+             referrer = NULL,
+             landing_page = NULL,
+             utm_source = NULL,
+             utm_medium = NULL,
+             utm_campaign = NULL,
+             utm_term = NULL,
+             utm_content = NULL,
+             contact_fingerprint = NULL,
+             status = 'archived',
+             redacted_at = $2,
+             retention_expires_at = NULL
+         WHERE tenant_id = $1
+           AND redacted_at IS NULL
+           AND retention_expires_at IS NOT NULL
+           AND retention_expires_at <= $2
+         RETURNING id`,
+        [tenantId, now],
+      );
 
-    return result.rowCount ?? 0;
+      const ids = redacted.rows.map((row) => row.id);
+      if (ids.length > 0) {
+        // The outbox payload carries a full copy of the enquiry, so redacting
+        // only discovery.leads would leave the personal data behind.
+        await transaction.query(
+          `UPDATE shared.outbox_events
+           SET payload = payload - 'fullName' - 'email' - 'phone' - 'postcode' - 'message'
+           WHERE tenant_id = $1
+             AND payload->>'leadId' = ANY($2::text[])`,
+          [tenantId, ids],
+        );
+      }
+
+      return ids.length;
+    });
   }
 
   async listLeads(tenantId: string, limit: number): Promise<readonly Lead[]> {

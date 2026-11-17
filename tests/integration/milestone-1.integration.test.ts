@@ -718,7 +718,8 @@ describe.skipIf(!available)('Milestone 1 acceptance journey', () => {
       expect(purge.body.redacted).toBe(1);
 
       const redacted = await fixture.database.query<Record<string, unknown>>(
-        `SELECT email, phone, full_name, postcode, redacted_at, status
+        `SELECT email, phone, full_name, postcode, redacted_at, status,
+                ip_hash, referrer, landing_page, utm_source, contact_fingerprint
          FROM discovery.leads WHERE tenant_id = $1 AND id = $2`,
         [TENANT_A, leadId],
       );
@@ -728,8 +729,31 @@ describe.skipIf(!available)('Milestone 1 acceptance journey', () => {
         full_name: null,
         postcode: null,
         status: 'archived',
+        // Erasure is only complete when indirect identifiers go too.
+        ip_hash: null,
+        referrer: null,
+        landing_page: null,
+        utm_source: null,
+        contact_fingerprint: null,
       });
       expect(redacted.rows[0]?.redacted_at).not.toBeNull();
+
+      // The queued outbox event carries its own copy of the enquiry; redacting
+      // only discovery.leads would leave the personal data waiting to be sent.
+      const outboxRows = await fixture.database.query<Record<string, unknown>>(
+        `SELECT payload FROM shared.outbox_events
+         WHERE tenant_id = $1 AND payload->>'leadId' = $2`,
+        [TENANT_A, leadId],
+      );
+      expect(outboxRows.rows.length).toBeGreaterThan(0);
+      for (const row of outboxRows.rows) {
+        const payload = row.payload as Record<string, unknown>;
+        expect(payload).not.toHaveProperty('fullName');
+        expect(payload).not.toHaveProperty('email');
+        expect(payload).not.toHaveProperty('phone');
+        expect(payload).not.toHaveProperty('postcode');
+        expect(payload).not.toHaveProperty('message');
+      }
 
       // The commercial history survives the redaction.
       const detail = await request(fixture.app.express)
