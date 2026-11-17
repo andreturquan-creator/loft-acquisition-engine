@@ -101,7 +101,8 @@ export function permissionsForRole(role: Role): readonly Permission[] {
 /**
  * How the principal was established. `signed-token` is the only source that is
  * trusted in production; `development` is synthesised only when AUTH_MODE is
- * `disabled` and the configuration rejects that in production.
+ * `development`, is confined to the development tenant, and is rejected by the
+ * configuration in production.
  */
 export type PrincipalSource = 'signed-token' | 'development';
 

@@ -33,6 +33,7 @@
     "db:status": "tsx scripts/migrate.ts status",
     "db:seed:dev": "tsx scripts/seed-dev.ts",
     "db:audit": "tsx scripts/audit-summary.ts",
+    "tenant:bootstrap-admin": "tsx scripts/bootstrap-platform-admin.ts",
     "db:migrate:prod": "node --enable-source-maps dist/scripts/migrate.js up",
     "check": "pnpm typecheck && pnpm lint && pnpm test:architecture && pnpm test"
   },

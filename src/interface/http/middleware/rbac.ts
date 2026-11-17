@@ -17,8 +17,9 @@ function unauthorized(): AppError {
  *
  * The principal is produced by `createAuthenticationMiddleware`; this module
  * only answers "may this principal perform this operation?". A development
- * principal (AUTH_MODE=disabled) holds every permission, which is exactly why
- * configuration validation refuses that mode in production.
+ * principal (AUTH_MODE=development) holds every permission but remains scoped
+ * to the development tenant by `authenticatedTenantId`; configuration
+ * validation refuses that mode in production.
  */
 export function createAuthorizationGuards(): RequestAuthorizationGuards {
   function allows(request: Request, ...permissions: readonly Permission[]): boolean {

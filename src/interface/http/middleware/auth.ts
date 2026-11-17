@@ -34,8 +34,8 @@ import type { Logger } from '../../../shared/ports/logger.js';
  * - HS256 machine tokens with a shared secret, for internal service-to-service
  *   calls and tests.
  *
- * `AUTH_MODE=disabled` synthesises a development principal and is rejected by
- * configuration validation in production.
+ * `AUTH_MODE=development` synthesises a development principal confined to the
+ * development tenant, and is rejected by configuration validation in production.
  */
 
 const BEARER_PREFIX = 'bearer ';
@@ -701,7 +701,7 @@ export function createAuthenticationMiddleware(options: AuthenticationOptions): 
           )
         : undefined;
 
-  if (config.mode !== 'disabled' && verifier === undefined) {
+  if (config.mode !== 'development' && verifier === undefined) {
     throw new Error(`AUTH_MODE "${config.mode}" is not fully configured`);
   }
 
@@ -711,9 +711,21 @@ export function createAuthenticationMiddleware(options: AuthenticationOptions): 
       return;
     }
 
-    if (config.mode === 'disabled' || verifier === undefined) {
+    if (config.mode === 'development') {
+      // Local development only. The principal is always the fixed development
+      // tenant, so the request cannot reach any other tenant even though RBAC
+      // grants it every permission; `authenticatedTenantId` enforces the scope.
       request.auth = developmentPrincipal();
       next();
+      return;
+    }
+
+    if (verifier === undefined) {
+      // Unreachable: the factory throws when a non-development mode has no
+      // verifier. Fail closed rather than fall through to a development
+      // principal if that invariant is ever broken.
+      response.setHeader('www-authenticate', 'Bearer realm="api"');
+      next(unauthorized('Authentication is not configured'));
       return;
     }
 

@@ -4,6 +4,7 @@ import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 import { createModules } from '../../src/bootstrap/modules.js';
 import { createErrorHandler } from '../../src/infrastructure/http/error-handler.js';
+import { withTestPrincipal } from '../helpers/test-principal.js';
 import {
   DefaultDiscoveryService,
   DISCOVERY_EVENT_TYPES,
@@ -1270,6 +1271,7 @@ describe('discovery HTTP adapter', () => {
         },
       }),
     );
+    app.use(withTestPrincipal(TENANT_ID));
     app.use('/discovery', createDiscoveryRouter(service));
     app.use(createErrorHandler(createLogger()));
     return app;

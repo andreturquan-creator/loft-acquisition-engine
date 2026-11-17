@@ -125,7 +125,7 @@ export function createApp(dependencies: ApplicationDependencies): Application {
     ?.membership;
 
   if (
-    config.auth.mode !== 'disabled' &&
+    config.auth.mode !== 'development' &&
     config.auth.membershipRequired &&
     membership === undefined
   ) {

@@ -3,6 +3,7 @@ import request from 'supertest';
 import pino from 'pino';
 import { describe, expect, it, vi } from 'vitest';
 import { createErrorHandler } from '../../src/infrastructure/http/error-handler.js';
+import { withTestPrincipal } from '../helpers/test-principal.js';
 import {
   createOutreachModule,
   type OutreachModuleOptions,
@@ -192,6 +193,7 @@ function buildRouterApplication(
       },
     }),
   );
+  app.use(withTestPrincipal(TENANT_ID));
   app.use(
     '/outreach',
     createOutreachRouter({ service: service ?? stubService(gateway), gateway, logger }),

@@ -2,6 +2,7 @@ import express, { type Express } from 'express';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 import { createErrorHandler } from '../../src/infrastructure/http/error-handler.js';
+import { withTestPrincipal } from '../helpers/test-principal.js';
 import { createAiEngineModule } from '../../src/modules/ai-engine/index.js';
 import { AI_ENGINE_EVENT_TYPES } from '../../src/modules/ai-engine/application/ai-engine-events.js';
 import { ScoreLeadHandler } from '../../src/modules/ai-engine/application/commands/score-lead.handler.js';
@@ -261,6 +262,7 @@ function seedLead(
 function createTestApp(service: LeadScoringService): Express {
   const app = express();
   app.use(express.json());
+  app.use(withTestPrincipal(TENANT_ID));
   app.use('/ai-engine', createAiEngineRouter(service));
   app.use(createErrorHandler(createLogger()));
   return app;

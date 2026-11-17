@@ -11,7 +11,10 @@ import type {
   DatabaseQueryResult,
 } from '../../src/shared/ports/database.js';
 
-const ACTIVE_TENANT_ID = '3f2f6f6e-8d1a-4f7b-9c2e-5a6b7c8d9e0f';
+// The development principal is confined to the development tenant. The
+// multi-tenant cases below assert the edge behaviour: a caller can never
+// address a tenant other than its own, whether that tenant exists or not.
+const ACTIVE_TENANT_ID = '00000000-0000-4000-8000-000000000000';
 const SUSPENDED_TENANT_ID = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
 const UNKNOWN_TENANT_ID = '11111111-2222-4333-8444-555555555555';
 const SECOND_UNKNOWN_TENANT_ID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
@@ -179,6 +182,7 @@ function buildEnvironment(options: BuildOptions): NodeJS.ProcessEnv {
 
   return {
     NODE_ENV: 'test',
+    AUTH_MODE: 'development',
     DATABASE_URL: 'postgresql://postgres:postgres@localhost:5432/loft_acquisition_test',
     LOG_LEVEL: 'silent',
     MODULES_ENABLED: 'tenant,billing,discovery',
@@ -381,7 +385,7 @@ describe('module integration: tenant + billing + discovery', () => {
     ]);
   });
 
-  it('denies unknown tenants through the public facade without cross-schema reads', async () => {
+  it('refuses another tenant at the edge without cross-schema reads', async () => {
     const { application, database } = buildApplication();
     await application.start();
 
@@ -389,10 +393,11 @@ describe('module integration: tenant + billing + discovery', () => {
       `/api/v1/billing/tenants/${UNKNOWN_TENANT_ID}/entitlement`,
     );
 
-    expect(entitlement.status).toBe(200);
-    expect(entitlement.body).toEqual({ allowed: false, reason: 'tenant_unknown' });
-    // Billing must ask tenant first and must not fall back to its own tables.
-    expect(touchedSchemas(database)).toEqual(['tenant']);
+    // Tenant identity comes from the principal, never the URL. A tenant that is
+    // not the caller's is refused before billing is consulted at all.
+    expect(entitlement.status).toBe(403);
+    expect(entitlement.body).toMatchObject({ code: 'TENANT_SCOPE_VIOLATION' });
+    expect(touchedSchemas(database)).toEqual([]);
 
     database.clear();
 
@@ -400,9 +405,9 @@ describe('module integration: tenant + billing + discovery', () => {
       `/api/v1/discovery/tenants/${UNKNOWN_TENANT_ID}/leads`,
     );
 
-    expect(leads.status).toBe(404);
-    expect(leads.body).toMatchObject({ code: 'TENANT_NOT_FOUND' });
-    expect(touchedSchemas(database)).toEqual(['tenant']);
+    expect(leads.status).toBe(403);
+    expect(leads.body).toMatchObject({ code: 'TENANT_SCOPE_VIOLATION' });
+    expect(touchedSchemas(database)).toEqual([]);
   });
 
   it('answers each consumer through the facade and keeps their schemas isolated', async () => {
@@ -444,7 +449,7 @@ describe('module integration: tenant + billing + discovery', () => {
     expect(touchedSchemas(database)).toEqual(['discovery', 'tenant']);
   });
 
-  it('blocks writes for a suspended tenant before any provider or billing side effect', async () => {
+  it('refuses cross-tenant writes before any provider or billing side effect', async () => {
     const { application, database } = buildApplication({
       tenants: [tenantRow(SUSPENDED_TENANT_ID, 'suspended')],
     });
@@ -454,9 +459,9 @@ describe('module integration: tenant + billing + discovery', () => {
       .post(`/api/v1/billing/tenants/${SUSPENDED_TENANT_ID}/checkout`)
       .send({ planCode: 'growth' });
 
-    expect(checkout.status).toBe(409);
-    expect(checkout.body).toMatchObject({ code: 'TENANT_NOT_ELIGIBLE' });
-    expect(touchedSchemas(database)).toEqual(['tenant']);
+    expect(checkout.status).toBe(403);
+    expect(checkout.body).toMatchObject({ code: 'TENANT_SCOPE_VIOLATION' });
+    expect(touchedSchemas(database)).toEqual([]);
 
     database.clear();
 
@@ -467,11 +472,11 @@ describe('module integration: tenant + billing + discovery', () => {
         redirectUri: 'https://app.example.com/oauth/facebook/callback',
       });
 
-    // 409 (not 503) proves the tenant check runs before the Facebook adapter,
-    // which is not configured in this fixture and would otherwise answer 503.
-    expect(connect.status).toBe(409);
-    expect(connect.body).toMatchObject({ code: 'TENANT_NOT_ELIGIBLE' });
-    expect(touchedSchemas(database)).toEqual(['tenant']);
+    // Refused at the edge (not 503), proving the tenant scope check runs before
+    // the Facebook adapter, which is not configured in this fixture.
+    expect(connect.status).toBe(403);
+    expect(connect.body).toMatchObject({ code: 'TENANT_SCOPE_VIOLATION' });
+    expect(touchedSchemas(database)).toEqual([]);
     expect(database.queries.some((query) => /INSERT\s+INTO\s+discovery\./i.test(query.sql))).toBe(
       false,
     );
@@ -481,8 +486,8 @@ describe('module integration: tenant + billing + discovery', () => {
     const reads = await request(application.express).get(
       `/api/v1/discovery/tenants/${SUSPENDED_TENANT_ID}/leads`,
     );
-    expect(reads.status).toBe(200);
-    expect(reads.body).toEqual({ leads: [] });
+    expect(reads.status).toBe(403);
+    expect(reads.body).toMatchObject({ code: 'TENANT_SCOPE_VIOLATION' });
   });
 
   it('rejects malformed tenant ids at the HTTP edge without a query', async () => {
@@ -708,10 +713,15 @@ describe('module integration: tenant + billing + discovery', () => {
       tenantStatus: 'active',
     });
 
+    database.clear();
+
     const billing = await request(application.express).get(
       `/api/v1/billing/tenants/${SECOND_UNKNOWN_TENANT_ID}/entitlement`,
     );
-    expect(billing.body).toEqual({ allowed: false, reason: 'tenant_unknown' });
-    expect(touchedSchemas(database)).toEqual(['tenant']);
+    // The facade answers only for the caller's own tenant; another tenant id is
+    // refused at the edge rather than answered.
+    expect(billing.status).toBe(403);
+    expect(billing.body).toMatchObject({ code: 'TENANT_SCOPE_VIOLATION' });
+    expect(touchedSchemas(database)).toEqual([]);
   });
 });

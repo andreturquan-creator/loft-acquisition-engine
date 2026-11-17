@@ -10,7 +10,9 @@ import type {
   DatabaseQueryResult,
 } from '../../src/shared/ports/database.js';
 
-const TENANT_ID = '3f2f6f6e-8d1a-4f7b-9c2e-5a6b7c8d9e0f';
+// The development principal is confined to the development tenant, so adapter
+// tests authenticate as that tenant rather than an arbitrary UUID.
+const TENANT_ID = '00000000-0000-4000-8000-000000000000';
 const UNKNOWN_TENANT_ID = '11111111-2222-4333-8444-555555555555';
 const LEAD_ID = '11111111-1111-4111-8111-111111111111';
 const CREATED_AT = new Date('2026-01-01T00:00:00.000Z');
@@ -314,6 +316,7 @@ function leadRow(): Row {
 function buildEnvironment(): NodeJS.ProcessEnv {
   return {
     NODE_ENV: 'test',
+    AUTH_MODE: 'development',
     DATABASE_URL: 'postgresql://postgres:postgres@localhost:5432/loft_acquisition_test',
     LOG_LEVEL: 'silent',
     MODULES_ENABLED: 'tenant,discovery,ai-engine',
@@ -394,7 +397,7 @@ describe('ai-engine integration', () => {
     );
   });
 
-  it('rejects an unknown tenant without touching ai_engine tables', async () => {
+  it('rejects a foreign tenant at the edge without touching ai_engine tables', async () => {
     const { application, database } = buildApplication({ tenants: [tenantRow()] });
     await application.start();
 
@@ -402,9 +405,12 @@ describe('ai-engine integration', () => {
       .post(`/api/v1/ai-engine/tenants/${UNKNOWN_TENANT_ID}/evaluations`)
       .send({ propertyType: 'detached', timeline: 'immediate' });
 
-    expect(response.status).toBe(404);
-    expect(response.body).toMatchObject({ code: 'TENANT_NOT_FOUND' });
-    expect(touchedSchemas(database)).toEqual(['tenant']);
+    // Tenant identity comes from the principal, never the URL: addressing a
+    // tenant that is not the caller's is refused before any use case runs, so
+    // it is a 403 rather than a 404 that would leak tenant existence.
+    expect(response.status).toBe(403);
+    expect(response.body).toMatchObject({ code: 'TENANT_SCOPE_VIOLATION' });
+    expect(touchedSchemas(database)).toEqual([]);
   });
 
   it('scores an ad hoc assessment and writes one outbox event atomically', async () => {

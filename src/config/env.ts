@@ -10,10 +10,35 @@ export type LogLevel = 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' |
  * - `oidc` verifies asymmetric JWTs against a cached JWKS document.
  * - `hmac` verifies HS256 tokens with a shared secret (internal services and
  *   tests); it is rejected in production unless explicitly configured.
- * - `disabled` synthesises a development principal from the route parameter and
- *   is rejected in production.
+ * - `development` synthesises a fixed development principal. It is scoped to
+ *   the development tenant, never widens tenant access, and is rejected in
+ *   production.
+ *
+ * `AUTH_MODE` has **no implicit default**. A deployment that forgets to set it
+ * fails to start rather than silently authenticating every caller. The legacy
+ * name `disabled` is accepted as a deprecated alias so existing local `.env`
+ * files keep working.
  */
-export type AuthMode = 'oidc' | 'hmac' | 'disabled';
+export type AuthMode = 'oidc' | 'hmac' | 'development';
+
+/** Raw `AUTH_MODE` values accepted from the environment, including the alias. */
+export const AUTH_MODE_VALUES = ['oidc', 'hmac', 'development', 'disabled'] as const;
+
+/**
+ * Maps a raw environment value onto the effective authentication mode.
+ *
+ * Returns `undefined` when the value is unset so callers can fail closed with a
+ * configuration error instead of falling back to an insecure mode.
+ */
+export function normalizeAuthMode(value: string | undefined): AuthMode | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (value === 'disabled') {
+    return 'development';
+  }
+  return value === 'oidc' || value === 'hmac' || value === 'development' ? value : undefined;
+}
 
 export interface AuthConfig {
   readonly mode: AuthMode;
@@ -395,7 +420,7 @@ const RawEnvSchema = z
     DATABASE_CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(250).max(60_000).default(5000),
     DATABASE_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(250).max(300_000).default(15_000),
 
-    AUTH_MODE: z.enum(['oidc', 'hmac', 'disabled']).optional(),
+    AUTH_MODE: z.enum(AUTH_MODE_VALUES).optional(),
     AUTH_ISSUER: optionalSecret,
     AUTH_AUDIENCE: optionalSecret,
     AUTH_JWKS_URI: optionalUrl,
@@ -493,14 +518,23 @@ const RawEnvSchema = z
     RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(1_000_000).default(300),
   })
   .superRefine((env, context) => {
-    const authMode: AuthMode =
-      env.AUTH_MODE ?? (env.NODE_ENV === 'production' ? 'oidc' : 'disabled');
+    const authMode = normalizeAuthMode(env.AUTH_MODE);
 
-    if (env.NODE_ENV === 'production' && authMode === 'disabled') {
+    if (authMode === undefined) {
       context.addIssue({
         code: 'custom',
         path: ['AUTH_MODE'],
-        message: 'AUTH_MODE must not be "disabled" in production',
+        message:
+          'AUTH_MODE must be set explicitly: "oidc" or "hmac" for any deployment, "development" only for local work',
+      });
+    }
+
+    if (env.NODE_ENV === 'production' && authMode === 'development') {
+      context.addIssue({
+        code: 'custom',
+        path: ['AUTH_MODE'],
+        message:
+          'AUTH_MODE must not be "development" (or its deprecated alias "disabled") in production',
       });
     }
 
@@ -810,6 +844,16 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): AppCon
   const env = parsed.data;
   const enabled = MODULE_ORDER.filter((name) => env.MODULES_ENABLED.includes(name));
 
+  // Defence in depth: the schema rejects an unset AUTH_MODE, and this guard
+  // makes it impossible to reach the configuration object with an ambiguous
+  // authentication posture even if validation is ever bypassed.
+  const authMode = normalizeAuthMode(env.AUTH_MODE);
+  if (authMode === undefined) {
+    throw new ConfigurationError([
+      'AUTH_MODE: AUTH_MODE must be set explicitly ("oidc" or "hmac" for any deployment)',
+    ]);
+  }
+
   return {
     nodeEnv: env.NODE_ENV,
     isProduction: env.NODE_ENV === 'production',
@@ -845,7 +889,7 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): AppCon
       enabled,
     },
     auth: {
-      mode: env.AUTH_MODE ?? (env.NODE_ENV === 'production' ? 'oidc' : 'disabled'),
+      mode: authMode,
       jwksCacheTtlMs: env.AUTH_JWKS_CACHE_TTL_MS,
       clockToleranceSeconds: env.AUTH_CLOCK_TOLERANCE_SECONDS,
       membershipRequired: env.AUTH_REQUIRE_MEMBERSHIP,

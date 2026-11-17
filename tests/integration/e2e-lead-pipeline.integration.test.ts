@@ -27,7 +27,9 @@ import {
   type TestDatabase,
 } from '../helpers/postgres-test-database.js';
 
-const TENANT_ID = '3f2f6f6e-8d1a-4f7b-9c2e-5a6b7c8d9e0f';
+// The development principal is confined to the development tenant, so this
+// suite seeds and drives that tenant rather than an arbitrary UUID.
+const TENANT_ID = '00000000-0000-4000-8000-000000000000';
 const USER_ID = '7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
 const PAGE_ID = '123456789012345';
 const LEADGEN_ID = 'leadgen-e2e-1';

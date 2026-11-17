@@ -1,4 +1,9 @@
-import 'dotenv/config';
+import { config as loadEnvironment } from 'dotenv';
+
+// Precedence: real environment variables > .env.local > .env, matching the
+// operational scripts. `.env.local` is where a developer points DATABASE_URL at
+// a local cluster without editing the shared `.env`.
+loadEnvironment({ path: ['.env.local', '.env'], quiet: true });
 import { createServer, type Server } from 'node:http';
 import { createApp } from './app.js';
 import { loadConfig } from './config/env.js';

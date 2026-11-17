@@ -8,6 +8,7 @@ import type { Database } from '../../src/shared/ports/database.js';
 
 const TEST_ENV: NodeJS.ProcessEnv = {
   NODE_ENV: 'test',
+  AUTH_MODE: 'development',
   DATABASE_URL: 'postgresql://postgres:postgres@localhost:5432/loft_acquisition_test',
   LOG_LEVEL: 'silent',
 };

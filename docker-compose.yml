@@ -1,5 +1,21 @@
 name: loft-acquisition-engine
 
+# Secure defaults for a self-hosted stack.
+#
+# Every value that could weaken security is required rather than defaulted:
+# compose refuses to start without an explicit POSTGRES_PASSWORD and AUTH_MODE,
+# so an accidentally-insecure deployment fails loudly instead of serving an
+# unauthenticated API. Published ports are bound to loopback; put a reverse
+# proxy in front for public traffic.
+#
+# Example .env for compose:
+#   POSTGRES_PASSWORD=<generated>
+#   AUTH_MODE=oidc
+#   AUTH_ISSUER=https://your-idp.example/
+#   AUTH_AUDIENCE=loftbuild-api
+#   AUTH_JWKS_URI=https://your-idp.example/.well-known/jwks.json
+#   AUTH_REQUIRE_MEMBERSHIP=true
+
 services:
   postgres:
     image: postgres:17-alpine
@@ -7,9 +23,9 @@ services:
     environment:
       POSTGRES_DB: loft_acquisition
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set - generate one, do not reuse the old default}
     ports:
-      - '5432:5432'
+      - '127.0.0.1:5432:5432'
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -25,12 +41,21 @@ services:
       target: runtime
     restart: unless-stopped
     environment:
-      NODE_ENV: development
+      # Production posture by default. Use a separate compose override for local
+      # development; never ship NODE_ENV=development with AUTH_MODE=development.
+      NODE_ENV: ${NODE_ENV:-production}
       HOST: 0.0.0.0
       PORT: 3000
-      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/loft_acquisition
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/loft_acquisition
       DATABASE_SSL: 'false'
-      MODULES_ENABLED: tenant,billing,discovery,ai-engine,outreach
+      MODULES_ENABLED: tenant,billing,discovery,ai-engine,outreach,crm
+      # Authentication is mandatory. No default is supplied on purpose.
+      AUTH_MODE: ${AUTH_MODE:?AUTH_MODE must be set explicitly (oidc or hmac)}
+      AUTH_ISSUER: ${AUTH_ISSUER:-}
+      AUTH_AUDIENCE: ${AUTH_AUDIENCE:-}
+      AUTH_JWKS_URI: ${AUTH_JWKS_URI:-}
+      AUTH_HMAC_SECRET: ${AUTH_HMAC_SECRET:-}
+      AUTH_REQUIRE_MEMBERSHIP: ${AUTH_REQUIRE_MEMBERSHIP:-true}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
@@ -38,9 +63,10 @@ services:
       FACEBOOK_APP_SECRET: ${FACEBOOK_APP_SECRET:-}
       FACEBOOK_WEBHOOK_VERIFY_TOKEN: ${FACEBOOK_WEBHOOK_VERIFY_TOKEN:-}
       FACEBOOK_TOKEN_ENCRYPTION_KEY: ${FACEBOOK_TOKEN_ENCRYPTION_KEY:-}
+      INTAKE_HASH_SALT: ${INTAKE_HASH_SALT:-}
       CORS_ORIGINS: ${CORS_ORIGINS:-}
     ports:
-      - '3000:3000'
+      - '127.0.0.1:3000:3000'
     depends_on:
       postgres:
         condition: service_healthy

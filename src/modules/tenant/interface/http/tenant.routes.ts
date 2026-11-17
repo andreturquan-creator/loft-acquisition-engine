@@ -179,10 +179,16 @@ export function createTenantRouter(
     guards.authorize(PERMISSIONS.tenantManage),
     async (request, response) => {
       const tenantId = authenticatedTenantId(request);
+      const principal = request.auth;
+      if (principal === undefined) {
+        throw AppError.unauthorized('A tenant context is required');
+      }
       const input = AddMemberBody.parse(request.body as unknown);
       const member = await service.addMember(tenantId, {
         email: input.email,
         role: input.role,
+        actorRole: principal.role,
+        actorUserId: principal.userId,
         ...(input.displayName === undefined ? {} : { displayName: input.displayName }),
       });
 

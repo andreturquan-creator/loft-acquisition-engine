@@ -3,6 +3,8 @@ import { ConfigurationError, loadConfig } from '../../src/config/env.js';
 
 const BASE_ENV: NodeJS.ProcessEnv = {
   NODE_ENV: 'test',
+  // AUTH_MODE is mandatory: there is no implicit insecure default.
+  AUTH_MODE: 'development',
   DATABASE_URL: 'postgresql://postgres:postgres@localhost:5432/loft_acquisition_test',
 };
 
@@ -12,6 +14,9 @@ const BASE_ENV: NodeJS.ProcessEnv = {
  * issuer so the integration-specific assertions below stay focused.
  */
 const PRODUCTION_AUTH = {
+  // Production must name a real authentication mode; the development principal
+  // is rejected there.
+  AUTH_MODE: 'oidc',
   AUTH_ISSUER: 'https://auth.example.com/',
   AUTH_AUDIENCE: 'loft-acquisition-api',
   AUTH_JWKS_URI: 'https://auth.example.com/.well-known/jwks.json',
@@ -433,8 +438,14 @@ describe('outreach configuration', () => {
 });
 
 describe('authentication configuration', () => {
-  it('defaults to a development principal outside production and fails closed inside it', () => {
-    expect(loadConfig(BASE_ENV).auth.mode).toBe('disabled');
+  it('requires an explicit mode and fails closed in production', () => {
+    expect(loadConfig(BASE_ENV).auth.mode).toBe('development');
+
+    // No implicit default: omitting AUTH_MODE is a configuration error, not a
+    // silent fallback to an unauthenticated development principal.
+    expect(() => loadConfig({ ...BASE_ENV, AUTH_MODE: undefined })).toThrow(
+      /AUTH_MODE must be set explicitly/,
+    );
 
     expect(() =>
       loadConfig({
@@ -443,7 +454,20 @@ describe('authentication configuration', () => {
         ...PRODUCTION_AUTH,
         AUTH_MODE: 'disabled',
       }),
-    ).toThrow(/AUTH_MODE must not be "disabled" in production/);
+    ).toThrow(/must not be "development"/);
+
+    expect(() =>
+      loadConfig({
+        ...BASE_ENV,
+        NODE_ENV: 'production',
+        ...PRODUCTION_AUTH,
+        AUTH_MODE: 'development',
+      }),
+    ).toThrow(/must not be "development"/);
+  });
+
+  it('treats the deprecated "disabled" alias as development outside production', () => {
+    expect(loadConfig({ ...BASE_ENV, AUTH_MODE: 'disabled' }).auth.mode).toBe('development');
   });
 
   it('requires issuer, audience and JWKS for OIDC', () => {
@@ -507,6 +531,7 @@ describe('authentication configuration', () => {
         ...BASE_ENV,
         NODE_ENV: 'production',
         ...PRODUCTION_AUTH,
+        AUTH_MODE: 'oidc',
         AUTH_REQUIRE_MEMBERSHIP: 'false',
       }),
     ).toThrow(/AUTH_REQUIRE_MEMBERSHIP must be true in production/);
@@ -518,6 +543,7 @@ describe('authentication configuration', () => {
         ...BASE_ENV,
         NODE_ENV: 'production',
         ...PRODUCTION_AUTH,
+        AUTH_MODE: 'oidc',
         AUTH_HMAC_SECRET: 'x'.repeat(48),
       }),
     ).toThrow(/AUTH_HMAC_SECRET is only valid/);

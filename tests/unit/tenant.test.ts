@@ -259,3 +259,70 @@ describe('TenantModule', () => {
     expect(module.health().status).toBe('degraded');
   });
 });
+
+describe('Membership grant authorisation', () => {
+  const ACTOR = '11111111-1111-4111-8111-111111111111';
+
+  async function tenantService(): Promise<{
+    service: DefaultTenantService;
+    tenantId: string;
+  }> {
+    const { service } = createService();
+    const tenant = await service.create({ name: 'Acme', slug: 'acme' });
+    return { service, tenantId: tenant.id };
+  }
+
+  it('stops an owner from minting another owner', async () => {
+    const { service, tenantId } = await tenantService();
+
+    await expect(
+      service.addMember(tenantId, {
+        email: 'peer@acme.example',
+        role: 'owner',
+        actorRole: 'owner',
+        actorUserId: ACTOR,
+      }),
+    ).rejects.toMatchObject({ code: 'ROLE_ESCALATION_BLOCKED', statusCode: 403 });
+  });
+
+  it('stops an admin from minting an admin or an owner', async () => {
+    const { service, tenantId } = await tenantService();
+
+    for (const role of ['owner', 'admin'] as const) {
+      await expect(
+        service.addMember(tenantId, {
+          email: `escalate-${role}@acme.example`,
+          role,
+          actorRole: 'admin',
+          actorUserId: ACTOR,
+        }),
+      ).rejects.toMatchObject({ code: 'ROLE_ESCALATION_BLOCKED' });
+    }
+  });
+
+  it('lets a platform administrator grant owner', async () => {
+    const { service, tenantId } = await tenantService();
+
+    const member = await service.addMember(tenantId, {
+      email: 'second-owner@acme.example',
+      role: 'owner',
+      actorRole: 'platform_admin',
+      actorUserId: ACTOR,
+    });
+
+    expect(member.role).toBe('owner');
+  });
+
+  it('never accepts platform_admin as a membership role through the API', async () => {
+    const { service, tenantId } = await tenantService();
+
+    await expect(
+      service.addMember(tenantId, {
+        email: 'sneaky@acme.example',
+        role: 'platform_admin' as never,
+        actorRole: 'platform_admin',
+        actorUserId: ACTOR,
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_MEMBER_ROLE', statusCode: 400 });
+  });
+});

@@ -32,10 +32,28 @@ export interface AddMemberInput {
   readonly email: string;
   readonly displayName?: string;
   readonly role: MemberRole;
+  /** Role of the authenticated caller, used to block privilege escalation. */
+  readonly actorRole: Role;
+  /** Caller recorded in the audit trail. */
+  readonly actorUserId: string;
 }
 
 /** `platform_admin` is never granted through the tenant API. */
 export const ASSIGNABLE_MEMBER_ROLES = ['owner', 'admin', 'operator'] as const;
+
+/**
+ * Which membership roles a given actor role may grant.
+ *
+ * Without this, any `admin` could POST themselves or an accomplice to `owner`
+ * and then demote the incumbent — a tenant takeover that the route guard alone
+ * does not prevent, because `tenant:manage` is held by owners *and* admins.
+ */
+const ASSIGNABLE_BY_ROLE: Readonly<Record<Role, readonly MemberRole[]>> = {
+  platform_admin: ['owner', 'admin', 'operator'],
+  owner: ['admin', 'operator'],
+  admin: ['operator'],
+  operator: [],
+};
 
 export type MemberRole = (typeof ASSIGNABLE_MEMBER_ROLES)[number];
 
@@ -209,6 +227,23 @@ function validateAssignableRole(role: string): MemberRole {
 }
 
 /**
+ * Rejects a membership grant that would escalate the caller's own authority.
+ *
+ * `platform_admin` cannot be granted here at all; `owner` can only be granted
+ * by a platform administrator, and an `admin` can only add operators.
+ */
+function assertCanAssignRole(actorRole: Role, role: MemberRole): void {
+  const allowed = ASSIGNABLE_BY_ROLE[actorRole];
+  if (!allowed.includes(role)) {
+    throw new AppError('Your role cannot grant that membership role', {
+      statusCode: 403,
+      code: 'ROLE_ESCALATION_BLOCKED',
+      details: { field: 'role', actorRole, allowed },
+    });
+  }
+}
+
+/**
  * Tenant use cases. Dependencies are injected ports so the module can be tested
  * with in-memory adapters and never imports the composition root, config or
  * concrete infrastructure.
@@ -305,6 +340,7 @@ export class DefaultTenantService implements TenantService {
   async addMember(tenantId: string, input: AddMemberInput): Promise<MemberSummary> {
     const tenant = await this.requireTenant(tenantId);
     const role = validateAssignableRole(input.role);
+    assertCanAssignRole(input.actorRole, role);
     const email = normalizeEmail(input.email);
     const member: NewMember = {
       id: randomUUID(),
@@ -321,11 +357,15 @@ export class DefaultTenantService implements TenantService {
     });
     await this.audit?.record({
       tenantId: tenant.id,
-      actorUserId: member.id,
+      actorUserId: input.actorUserId,
       action: 'tenant.member.added',
       resourceType: 'membership',
       resourceId: persisted.userId,
-      metadata: { role: persisted.role, email: persisted.email },
+      metadata: {
+        role: persisted.role,
+        email: persisted.email,
+        actorRole: input.actorRole,
+      },
       occurredAt: new Date(),
     });
     this.logger.info(
