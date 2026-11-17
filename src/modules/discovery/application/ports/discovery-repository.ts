@@ -16,6 +16,12 @@ export interface OutboxEventRecord {
 export interface LeadIngestionRecord {
   readonly lead: Lead;
   readonly outbox: OutboxEventRecord;
+  /**
+   * Tenant-scoped hash of the lead's contact identifier, used for duplicate
+   * detection. Kept out of the `Lead` aggregate because it is a lookup aid, not
+   * a business attribute of the enquiry.
+   */
+  readonly contactFingerprint: string | null;
 }
 
 export type LeadIngestionOutcome =
@@ -73,6 +79,17 @@ export interface DiscoveryRepository {
   ): Promise<Lead | undefined>;
 
   findLeadById(tenantId: string, leadId: string): Promise<Lead | undefined>;
+
+  /**
+   * Most recent live lead in the tenant with this contact fingerprint, captured
+   * at or after `since`. Used to recognise a repeat enquiry from the same person
+   * even when the client supplies no idempotency key.
+   */
+  findRecentLeadByContact(
+    tenantId: string,
+    contactFingerprint: string,
+    since: Date,
+  ): Promise<Lead | undefined>;
 
   /**
    * Inserts the lead and its outbox event atomically. A duplicate

@@ -388,6 +388,18 @@ class InMemoryDiscoveryRepository implements DiscoveryRepository {
     );
   }
 
+  /**
+   * The in-memory fake does not model contact fingerprints; duplicate detection
+   * is exercised against Postgres in the integration suite.
+   */
+  findRecentLeadByContact(
+    _tenantId: string,
+    _contactFingerprint: string,
+    _since: Date,
+  ): Promise<Lead | undefined> {
+    return Promise.resolve(undefined);
+  }
+
   updateLead(lead: Lead): Promise<Lead> {
     const key = `${lead.tenantId}:${lead.source}:${lead.externalLeadId}`;
     this.leads.set(key, lead);

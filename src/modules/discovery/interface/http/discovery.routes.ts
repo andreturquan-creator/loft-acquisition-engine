@@ -367,13 +367,14 @@ export function createDiscoveryRouter(
     });
 
     response
-      .status(result.replayed ? 200 : 201)
+      .status(result.replayed || result.duplicate ? 200 : 201)
       .setHeader('cache-control', 'no-store')
       .json({
         leadId: result.leadId,
         reference: result.reference,
         status: 'received',
         replayed: result.replayed,
+        duplicate: result.duplicate,
       });
   });
 

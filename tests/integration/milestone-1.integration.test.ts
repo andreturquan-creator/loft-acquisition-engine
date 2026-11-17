@@ -300,6 +300,21 @@ describe.skipIf(!available)('Milestone 1 acceptance journey', () => {
       expect(replay.status).toBe(200);
       expect(replay.body).toMatchObject({ leadId, replayed: true });
 
+      // A second submission with a fresh idempotency key but the same contact is
+      // the same enquiry: no second lead, no second evaluation, no second
+      // automated follow-up.
+      const repeat = await request(fixture.app.express)
+        .post('/api/v1/discovery/public/leads')
+        .send(enquiry);
+      expect(repeat.status).toBe(200);
+      expect(repeat.body).toMatchObject({ leadId, duplicate: true, replayed: false });
+
+      const leadCount = await fixture.database.query<{ count: string }>(
+        `SELECT count(*)::text AS count FROM discovery.leads WHERE tenant_id = $1`,
+        [TENANT_A],
+      );
+      expect(leadCount.rows[0]?.count).toBe('1');
+
       const stored = await fixture.database.query<Record<string, unknown>>(
         `SELECT tenant_id, source, campaign_key, consent_given, consent_version,
                 consent_text_hash, loft_type, timeline, budget_cents, retention_expires_at,

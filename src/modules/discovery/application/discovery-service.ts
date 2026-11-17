@@ -19,6 +19,7 @@ import {
 } from '../domain/ad-account-connection.js';
 import { CampaignMetrics, type CampaignStatus } from '../domain/campaign-metrics.js';
 import { MarketingCampaign } from '../domain/campaign.js';
+import { contactFingerprint } from '../domain/contact-fingerprint.js';
 import { resolveConsentPolicy } from '../domain/consent.js';
 import { isUuid } from '../domain/identifiers.js';
 import {
@@ -184,6 +185,8 @@ export interface FirstPartyLeadResult {
   readonly tenantId: string;
   readonly campaignKey: string | null;
   readonly replayed: boolean;
+  /** True when the submission matched a recent enquiry from the same contact. */
+  readonly duplicate: boolean;
 }
 
 export interface DiscoveryIntakeOptions {
@@ -304,6 +307,12 @@ export interface DiscoveryService {
 
 const MAX_LIST_LIMIT = 100;
 const DEFAULT_LIST_LIMIT = 25;
+/**
+ * How long a repeat enquiry from the same contact is treated as the same
+ * opportunity. Long enough to absorb a form reload or a retry, short enough
+ * that a genuine second project next quarter is a new lead.
+ */
+const DUPLICATE_WINDOW_DAYS = 30;
 const EXTERNAL_ACCOUNT_PATTERN = /^act_[0-9]{5,32}$/;
 
 function toAdAccountSummary(connection: AdAccountConnection): AdAccountSummary {
@@ -985,11 +994,47 @@ export class DefaultDiscoveryService implements DiscoveryService {
           tenantId: tenant.tenantId,
           campaignKey: existing.intake.attribution.campaignKey,
           replayed: true,
+          duplicate: false,
         };
       }
     }
 
     const externalLeadId = idempotencyKey ?? `web-${randomUUID()}`;
+
+    // Recognise a repeat enquiry from the same person even when the client sends
+    // a fresh idempotency key (the web proxy generates one per submit, so key
+    // matching alone never catches a reload). Without this a double submission
+    // creates a second lead, a second evaluation and a second automated
+    // follow-up.
+    const fingerprint = contactFingerprint({
+      tenantId: tenant.tenantId,
+      email: input.email ?? null,
+      phone: input.phone ?? null,
+    });
+
+    if (fingerprint !== null) {
+      const since = new Date(now.getTime() - DUPLICATE_WINDOW_DAYS * 24 * 60 * 60 * 1_000);
+      const recent = await this.repository.findRecentLeadByContact(
+        tenant.tenantId,
+        fingerprint,
+        since,
+      );
+
+      if (recent !== undefined) {
+        this.logger.info(
+          { tenantId: tenant.tenantId, leadId: recent.id },
+          'duplicate enquiry recognised from the same contact',
+        );
+        return {
+          leadId: recent.id,
+          reference: recent.externalLeadId,
+          tenantId: tenant.tenantId,
+          campaignKey: recent.intake.attribution.campaignKey,
+          replayed: false,
+          duplicate: true,
+        };
+      }
+    }
     const lead = Lead.capture({
       id: randomUUID(),
       tenantId: tenant.tenantId,
@@ -1045,6 +1090,7 @@ export class DefaultDiscoveryService implements DiscoveryService {
 
     const outcome = await this.repository.saveLeadWithOutbox({
       lead,
+      contactFingerprint: fingerprint,
       outbox: {
         eventType: DISCOVERY_EVENT_TYPES.leadCaptured,
         payload: leadCapturedPayload(lead, {
@@ -1073,6 +1119,7 @@ export class DefaultDiscoveryService implements DiscoveryService {
         tenantId: tenant.tenantId,
         campaignKey: existing.intake.attribution.campaignKey,
         replayed: true,
+        duplicate: false,
       };
     }
 
@@ -1106,6 +1153,7 @@ export class DefaultDiscoveryService implements DiscoveryService {
       tenantId: tenant.tenantId,
       campaignKey: lead.intake.attribution.campaignKey,
       replayed: false,
+      duplicate: false,
     };
   }
 
@@ -1267,6 +1315,11 @@ export class DefaultDiscoveryService implements DiscoveryService {
 
     const record: LeadIngestionRecord = {
       lead,
+      contactFingerprint: contactFingerprint({
+        tenantId: lead.tenantId,
+        email: lead.email,
+        phone: lead.phone,
+      }),
       outbox: {
         eventType: DISCOVERY_EVENT_TYPES.leadCaptured,
         payload: leadCapturedPayload(lead, {
