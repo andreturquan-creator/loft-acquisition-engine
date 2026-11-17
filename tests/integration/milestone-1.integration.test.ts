@@ -12,6 +12,7 @@ import { createAiEngineModule, type AiEngineModule } from '../../src/modules/ai-
 import { createCrmModule } from '../../src/modules/crm/index.js';
 import { createDiscoveryModule } from '../../src/modules/discovery/index.js';
 import { CURRENT_CONSENT_POLICY } from '../../src/modules/discovery/domain/consent.js';
+import { PostgresLeadErasure } from '../../src/infrastructure/erasure/postgres-lead-erasure.js';
 import { createTenantModule } from '../../src/modules/tenant/index.js';
 import type { ModuleContext, Role } from '../../src/shared/index.js';
 import {
@@ -137,6 +138,9 @@ async function buildFixture(): Promise<Fixture> {
     facebook: {},
     intakeHashSalt: 'milestone-one-intake-salt',
     retentionMonths: 24,
+    // Wired exactly as the composition root does, so erasure across contexts is
+    // exercised rather than stubbed.
+    erasure: new PostgresLeadErasure(database),
   });
   const ai = createAiEngineModule(context, {
     tenantVerification: tenant,
@@ -762,6 +766,33 @@ describe.skipIf(!available)('Milestone 1 acceptance journey', () => {
       expect(detail.status).toBe(200);
       expect(detail.body.lead.fullName).toBeNull();
       expect(detail.body.deal).toMatchObject({ status: 'won', valueCents: 4_200_000 });
+    });
+
+    it('scrubs outreach copies when a lead is erased', async () => {
+      // A message the outreach context rendered for this lead still holds the
+      // householder's address and a personalised body.
+      await fixture.database.query(
+        `INSERT INTO outreach.messages (
+           id, tenant_id, lead_id, channel, status, body, recipient, language,
+           provider_parameters, idempotency_key, attempts, max_attempts, created_at, updated_at
+         ) VALUES (gen_random_uuid(), $1, $2, 'sms', 'queued', 'Hi Sam, about your loft',
+           '+447700900123', 'en', '{}', 'erasure-test-1', 0, 3, now(), now())`,
+        [TENANT_A, leadId],
+      );
+
+      const erased = await request(fixture.app.express)
+        .delete(`/api/v1/discovery/tenants/${TENANT_A}/leads/${leadId}`)
+        .set(ownerA());
+      expect(erased.status).toBe(200);
+
+      const message = await fixture.database.query<Record<string, unknown>>(
+        `SELECT recipient, body, subject FROM outreach.messages WHERE idempotency_key = 'erasure-test-1'`,
+      );
+      expect(message.rows[0]).toMatchObject({
+        recipient: '[erased]',
+        body: '[erased]',
+        subject: null,
+      });
     });
   });
 });

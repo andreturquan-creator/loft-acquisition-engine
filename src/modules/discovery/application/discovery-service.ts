@@ -7,6 +7,7 @@ import {
   type EventBus,
   type Logger,
 } from '../../../shared/index.js';
+import type { LeadErasureSink } from '../../../shared/ports/lead-erasure.js';
 import type {
   TenantDirectory,
   TenantVerification,
@@ -199,6 +200,12 @@ export interface DiscoveryIntakeOptions {
   /** How long a first-party enquiry is retained before redaction. */
   readonly retentionMonths?: number;
   readonly now?: () => Date;
+  /**
+   * Scrubs copies of the enquiry held by other contexts (outreach messages).
+   * Injected by the composition root so this module never reaches across
+   * schemas. Without it, erasure still redacts the lead and its outbox copy.
+   */
+  readonly erasure?: LeadErasureSink;
 }
 
 export interface ConnectAdAccountRequest {
@@ -1178,6 +1185,9 @@ export class DefaultDiscoveryService implements DiscoveryService {
 
     const now = this.now();
     const redacted = await this.repository.updateLead(lead.redact(now));
+    // Copy the erasure into every context that stored its own copy. Failure here
+    // must not silently leave personal data behind, so it is not swallowed.
+    await this.intakeOptions.erasure?.scrubLead(tenantId, leadId);
     await this.intakeOptions.audit?.record({
       tenantId,
       actorUserId: null,

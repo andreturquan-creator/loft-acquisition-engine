@@ -1,6 +1,7 @@
 import type { AppModule, ModuleContext, ModuleName } from '../shared/index.js';
 import { MODULE_ORDER } from '../shared/index.js';
 import type { AppConfig } from '../config/env.js';
+import { PostgresLeadErasure } from '../infrastructure/erasure/postgres-lead-erasure.js';
 import { createAiEngineModule } from '../modules/ai-engine/index.js';
 import { createBillingModule, type BillingStripeOptions } from '../modules/billing/index.js';
 import { createCrmModule } from '../modules/crm/index.js';
@@ -134,6 +135,7 @@ export function createModules(
         tenantVerification: tenantModule,
         tenantDirectory: tenantModule,
         facebook,
+        erasure: new PostgresLeadErasure(context.database),
         ...(privacy.intakeHashSalt === undefined ? {} : { intakeHashSalt: privacy.intakeHashSalt }),
         ...(privacy.leadRetentionMonths === undefined
           ? {}

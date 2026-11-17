@@ -7,6 +7,7 @@ import type {
   RequestAuthorizationGuards,
 } from '../../shared/index.js';
 import type { TenantDirectory, TenantVerificationService } from '../tenant/index.js';
+import type { LeadErasureSink } from '../../shared/ports/lead-erasure.js';
 import type {
   CampaignPerformanceLookup,
   CampaignPerformanceSnapshot,
@@ -53,6 +54,11 @@ export interface DiscoveryModuleOptions {
    */
   readonly tenantVerification: TenantVerificationService;
   readonly facebook: FacebookIntegrationOptions;
+  /**
+   * Scrubs personal data from contexts that store their own copy of a lead.
+   * Injected by the composition root; discovery never touches their schemas.
+   */
+  readonly erasure?: LeadErasureSink;
   /**
    * Test/embedding seam. Production builds the Graph adapter from `facebook`;
    * the end-to-end harness injects a deterministic transport instead of making
@@ -147,6 +153,7 @@ export class DiscoveryModule
           ? {}
           : { retentionMonths: options.retentionMonths }),
         ...(options.now === undefined ? {} : { now: options.now }),
+        ...(options.erasure === undefined ? {} : { erasure: options.erasure }),
       },
     );
     this.leadLookup = new PostgresLeadLookup(context.database);
