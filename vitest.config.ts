@@ -7,8 +7,11 @@ export default defineConfig({
     include: ['tests/**/*.test.ts'],
     restoreMocks: true,
     clearMocks: true,
+    // Individual tests stay on a tight budget; only the setup hooks are wider.
+    // Each integration file creates a database and applies 21 migrations, which
+    // legitimately exceeds 10s on a cold Windows filesystem.
     testTimeout: 10_000,
-    hookTimeout: 10_000,
+    hookTimeout: 30_000,
     coverage: {
       provider: 'v8',
       reporter: ['text', 'lcov'],
