@@ -13,6 +13,7 @@ import { createCrmModule } from '../../src/modules/crm/index.js';
 import { createDiscoveryModule } from '../../src/modules/discovery/index.js';
 import { CURRENT_CONSENT_POLICY } from '../../src/modules/discovery/domain/consent.js';
 import { PostgresLeadErasure } from '../../src/infrastructure/erasure/postgres-lead-erasure.js';
+import { PostgresDiscoveryRepository } from '../../src/modules/discovery/infrastructure/postgres-discovery-repository.js';
 import { createTenantModule } from '../../src/modules/tenant/index.js';
 import type { ModuleContext, Role } from '../../src/shared/index.js';
 import {
@@ -792,6 +793,39 @@ describe.skipIf(!available)('Milestone 1 acceptance journey', () => {
         recipient: '[erased]',
         body: '[erased]',
         subject: null,
+      });
+    });
+
+    it('sweeps expired leads across tenants without operator action', async () => {
+      // A lead that has passed its retention date, as the hourly sweep would
+      // find it.
+      await fixture.database.query(
+        `INSERT INTO discovery.leads (
+           id, tenant_id, source, external_lead_id, full_name, email, status, warmth,
+           raw_payload, captured_at, retention_expires_at, ip_hash, consent_given,
+           consent_version
+         ) VALUES (gen_random_uuid(), $1, 'website', 'sweep-test-1', 'Sweep Test',
+           'sweep@example.com', 'new', 'warm', '{}'::jsonb, now(), now() - interval '1 day',
+           repeat('a', 64), true, '2026-11')`,
+        [TENANT_A],
+      );
+
+      const repository = new PostgresDiscoveryRepository(fixture.database);
+      const tenants = await repository.listTenantIdsWithExpiredLeads(new Date(), 10);
+      expect(tenants).toContain(TENANT_A);
+
+      const redacted = await repository.redactExpiredLeads(TENANT_A, new Date());
+      expect(redacted).toBeGreaterThanOrEqual(1);
+
+      const swept = await fixture.database.query<Record<string, unknown>>(
+        `SELECT email, full_name, ip_hash, status FROM discovery.leads
+         WHERE external_lead_id = 'sweep-test-1'`,
+      );
+      expect(swept.rows[0]).toMatchObject({
+        email: null,
+        full_name: null,
+        ip_hash: null,
+        status: 'archived',
       });
     });
   });

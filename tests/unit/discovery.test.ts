@@ -421,6 +421,23 @@ class InMemoryDiscoveryRepository implements DiscoveryRepository {
     return Promise.resolve(redacted);
   }
 
+  listTenantIdsWithExpiredLeads(now: Date, limit: number): Promise<readonly string[]> {
+    const tenants = new Set<string>();
+    for (const lead of this.leads.values()) {
+      if (lead.isRedacted()) {
+        continue;
+      }
+      const expiresAt = lead.intake.retentionExpiresAt;
+      if (expiresAt !== null && expiresAt.getTime() <= now.getTime()) {
+        tenants.add(lead.tenantId);
+        if (tenants.size >= limit) {
+          break;
+        }
+      }
+    }
+    return Promise.resolve([...tenants]);
+  }
+
   findLeadByExternalId(
     tenantId: string,
     source: 'facebook' | 'website' | 'manual',

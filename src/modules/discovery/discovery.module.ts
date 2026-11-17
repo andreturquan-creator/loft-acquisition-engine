@@ -60,6 +60,12 @@ export interface DiscoveryModuleOptions {
    */
   readonly erasure?: LeadErasureSink;
   /**
+   * How often the scheduled retention sweep runs, in milliseconds. `0` or
+   * omitted disables it, which is what tests want; a deployment sets an
+   * interval so expired enquiries are redacted without operator action.
+   */
+  readonly retentionSweepIntervalMs?: number;
+  /**
    * Test/embedding seam. Production builds the Graph adapter from `facebook`;
    * the end-to-end harness injects a deterministic transport instead of making
    * network calls.
@@ -113,11 +119,16 @@ export class DiscoveryModule
   private readonly vaultConfigured: boolean;
   private started = false;
   private registration: Router | undefined;
+  private readonly retentionSweepIntervalMs: number;
+  private retentionTimer: NodeJS.Timeout | undefined;
+  private retentionLastRun: { tenants: number; redacted: number; at: string } | undefined;
+  private retentionLastError: string | undefined;
 
   constructor(context: ModuleContext, options: DiscoveryModuleOptions) {
     this.logger = context.logger;
     this.guards = context.guards;
     this.intakeHashSalt = options.intakeHashSalt;
+    this.retentionSweepIntervalMs = options.retentionSweepIntervalMs ?? 0;
 
     const cipher = AesGcmTokenCipher.fromBase64Key(options.facebook.tokenEncryptionKey);
     const gateway =
@@ -208,6 +219,13 @@ export class DiscoveryModule
 
   start(): void {
     this.started = true;
+    if (this.retentionSweepIntervalMs > 0) {
+      this.retentionTimer = setInterval(() => {
+        void this.runRetentionSweep();
+      }, this.retentionSweepIntervalMs);
+      // Do not hold the event loop open purely for a housekeeping timer.
+      this.retentionTimer.unref?.();
+    }
     this.logger.info(
       {
         module: this.name,
@@ -216,17 +234,44 @@ export class DiscoveryModule
         providerConfigured: this.providerConfigured,
         webhookConfigured: this.webhookConfigured,
         vaultConfigured: this.vaultConfigured,
+        retentionSweepIntervalMs: this.retentionSweepIntervalMs,
       },
       'discovery module started',
     );
   }
 
+  /**
+   * One retention sweep. Failures are recorded and logged rather than thrown:
+   * the timer must survive a transient database problem and retry on the next
+   * tick, and operators need the last outcome visible in `health()`.
+   */
+  private async runRetentionSweep(): Promise<void> {
+    try {
+      const result = await this.service.runRetentionSweep();
+      this.retentionLastRun = { ...result, at: new Date().toISOString() };
+      this.retentionLastError = undefined;
+    } catch (error) {
+      this.retentionLastError = error instanceof Error ? error.message : String(error);
+      this.logger.error({ err: error }, 'retention sweep failed; will retry next interval');
+    }
+  }
+
   stop(): void {
     this.started = false;
+    if (this.retentionTimer !== undefined) {
+      clearInterval(this.retentionTimer);
+      this.retentionTimer = undefined;
+    }
     this.logger.info({ module: this.name }, 'discovery module stopped');
   }
 
   health(): ModuleHealth {
+    const retention = {
+      intervalMs: this.retentionSweepIntervalMs,
+      ...(this.retentionLastRun === undefined ? {} : { lastRun: this.retentionLastRun }),
+      ...(this.retentionLastError === undefined ? {} : { lastError: this.retentionLastError }),
+    };
+
     return this.started
       ? {
           status: 'up',
@@ -235,6 +280,7 @@ export class DiscoveryModule
             providerConfigured: this.providerConfigured,
             webhookConfigured: this.webhookConfigured,
             vaultConfigured: this.vaultConfigured,
+            retention,
           },
         }
       : { status: 'degraded', details: { reason: 'not-started' } };

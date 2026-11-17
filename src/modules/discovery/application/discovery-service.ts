@@ -310,6 +310,8 @@ export interface DiscoveryService {
   captureFirstPartyLead(input: FirstPartyLeadInput): Promise<FirstPartyLeadResult>;
   eraseLead(tenantId: string, leadId: string): Promise<LeadSummary>;
   purgeExpiredLeads(tenantId: string): Promise<number>;
+  /** Scheduled sweep across every tenant with an expired lead. */
+  runRetentionSweep(): Promise<{ tenants: number; redacted: number }>;
 }
 
 const MAX_LIST_LIMIT = 100;
@@ -1200,6 +1202,27 @@ export class DefaultDiscoveryService implements DiscoveryService {
     this.logger.info({ tenantId, leadId }, 'lead erased at the data subject’s request');
 
     return toLeadSummary(redacted);
+  }
+
+  /**
+   * Retention sweep: redacts every lead that is past its retention date across
+   * all tenants. Safe to call repeatedly; each tenant is redacted in its own
+   * set-based statement.
+   */
+  async runRetentionSweep(): Promise<{ tenants: number; redacted: number }> {
+    const now = this.now();
+    const tenantIds = await this.repository.listTenantIdsWithExpiredLeads(now, 100);
+
+    let redacted = 0;
+    for (const tenantId of tenantIds) {
+      redacted += await this.repository.redactExpiredLeads(tenantId, now);
+    }
+
+    if (redacted > 0) {
+      this.logger.info({ tenants: tenantIds.length, redacted }, 'retention sweep completed');
+    }
+
+    return { tenants: tenantIds.length, redacted };
   }
 
   /**

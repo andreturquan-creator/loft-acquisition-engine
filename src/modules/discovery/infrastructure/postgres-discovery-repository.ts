@@ -976,6 +976,20 @@ export class PostgresDiscoveryRepository implements DiscoveryRepository {
     });
   }
 
+  async listTenantIdsWithExpiredLeads(now: Date, limit: number): Promise<readonly string[]> {
+    const result = await this.database.query<{ tenant_id: string }>(
+      `SELECT DISTINCT tenant_id
+       FROM discovery.leads
+       WHERE redacted_at IS NULL
+         AND retention_expires_at IS NOT NULL
+         AND retention_expires_at <= $1
+       LIMIT $2`,
+      [now, limit],
+    );
+
+    return result.rows.map((row) => row.tenant_id);
+  }
+
   async listLeads(tenantId: string, limit: number): Promise<readonly Lead[]> {
     const result = await this.database.query<LeadRow>(
       `SELECT ${LEAD_COLUMNS}

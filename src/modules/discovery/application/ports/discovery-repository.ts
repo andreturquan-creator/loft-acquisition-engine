@@ -108,5 +108,12 @@ export interface DiscoveryRepository {
    */
   redactExpiredLeads(tenantId: string, now: Date): Promise<number>;
 
+  /**
+   * Tenants that currently hold at least one lead past its retention date.
+   * Drives the scheduled sweep without the worker enumerating tenants from
+   * another context.
+   */
+  listTenantIdsWithExpiredLeads(now: Date, limit: number): Promise<readonly string[]>;
+
   listLeads(tenantId: string, limit: number): Promise<readonly Lead[]>;
 }

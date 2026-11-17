@@ -136,6 +136,8 @@ export function createModules(
         tenantDirectory: tenantModule,
         facebook,
         erasure: new PostgresLeadErasure(context.database),
+        // Expired enquiries are redacted hourly without operator action.
+        retentionSweepIntervalMs: 3_600_000,
         ...(privacy.intakeHashSalt === undefined ? {} : { intakeHashSalt: privacy.intakeHashSalt }),
         ...(privacy.leadRetentionMonths === undefined
           ? {}
